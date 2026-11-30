@@ -237,3 +237,26 @@ console.log('OK edificios');
   assert.ok(Math.abs(ic.kmTotal - t.km) < 1e-9);
   console.log(`OK curvas (giro 90°: ${t.km.toFixed(2)} km, radio ${Math.round(t.radioMinM)} m)`);
 }
+
+// ---- Velocidad máxima de la vía (OSM maxspeed) ----
+{
+  const { velocidadMaxima } = await import('../src/data/ferrocarril.js');
+  const { construirGrafoFerro: cg, calcularTramo: ct } = await import('../src/sim/ferro.js');
+  assert.equal(velocidadMaxima({ maxspeed: '80;60' }), 80);
+  assert.equal(velocidadMaxima({ 'maxspeed:forward': '140' }), 140);
+  assert.equal(velocidadMaxima({}), null);
+  assert.ok(Math.abs(velocidadMaxima({ maxspeed: '50 mph' }) - 80.45) < 0.1);
+  const recta = (id0, a, b, n, vmax) => { const nodes = [], coords = []; for (let i = 0; i <= n; i++) { nodes.push(id0 + i); coords.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]); } return { nodes, coords, vmax }; };
+  const lenta = cg({ ways: [recta(1, [-3.80, 40.45], [-3.70, 40.45], 100, 60)], estaciones: [] });
+  const rapida = cg({ ways: [recta(1, [-3.80, 40.45], [-3.70, 40.45], 100, 200)], estaciones: [] });
+  const A = [-3.79, 40.45], B = [-3.71, 40.45];
+  const tl = ct(lenta, A, B), tr = ct(rapida, A, B);
+  assert.ok(Math.abs(tl.minMarcha - tl.km / 60 * 60) < 0.2, `a 60 km/h: ${tl.minMarcha}`);
+  assert.ok(Math.abs(tr.minMarcha - tr.km / 120 * 60) < 0.2, 'limitado a 120 km/h por el tren');
+  // La línea usa ese tiempo
+  const b = { tipoVia: 'superficie', puntos: [{ pos: A, nombre: 'A' }, { pos: B, nombre: 'B' }], tramos: [tl] };
+  const rr = construirLinea(redVacia(), b).red;
+  const inf = infoLinea(rr, rr.lineas[0]);
+  assert.ok(Math.abs(inf.tramos[0].min - (tl.minMarcha + 1)) < 1e-9);
+  console.log(`OK velocidades (6,8 km: ${tl.minMarcha.toFixed(1)} min a 60 km/h, ${tr.minMarcha.toFixed(1)} min a 120 km/h)`);
+}

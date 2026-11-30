@@ -1,5 +1,5 @@
 import { ECONOMIA, OPERACION, DEMANDA } from '../config/economia.js';
-import { mapaEstaciones, presupuestoBorrador } from '../sim/red.js';
+import { mapaEstaciones, presupuestoBorrador, minutosBorrador } from '../sim/red.js';
 import { eur, num, signo, fechaTxt } from '../juego/partida.js';
 import { METRICAS } from '../juego/geojson.js';
 
@@ -50,7 +50,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         ))}
       </div>
       <div className="rows">
-        <div><span>Longitud</span><span>{p.km.toFixed(1)} km</span></div>
+        <div><span>Longitud · tiempo de viaje</span><span>{p.km.toFixed(1)} km · {Math.round(minutosBorrador(S.red, borrador))} min</span></div>
         <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
         <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km)</span><span>{eur(p.costeVias)}</span></div>
         <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>

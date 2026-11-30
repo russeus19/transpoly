@@ -32,7 +32,9 @@ export const ECONOMIA = {
 
 export const OPERACION = {
   capacidadTren: 900, // plazas (sentados + de pie)
-  velMaxKmh: 100,
+  velMaxKmh: 100, // velocidad de proyecto de la vía nueva
+  velTrenKmh: 120, // máxima del tren (tipo Civia)
+  velViaSinDatoKmh: 80, // vía existente sin maxspeed en OSM
   penalAcelMin: 1.0, // pérdida por aceleración/frenado en cada tramo
   paradaMin: 0.5,
   retornoMin: 6, // tiempo de vuelta en cabecera

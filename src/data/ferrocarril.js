@@ -9,7 +9,7 @@ way["railway"~"^(rail|narrow_gauge)$"]["service"!~"."](${BBOX});
 out geom;
 nwr["railway"~"^(station|halt)$"]["station"!~"^(subway|light_rail|monorail)$"]["subway"!="yes"](${BBOX});
 out center;`;
-const CLAVE = 'ferro-madrid-v2';
+const CLAVE = 'ferro-madrid-v3';
 const CADUCIDAD = 30 * 86400000;
 
 function idb() {
@@ -37,6 +37,23 @@ async function guardarCache(v) {
   } catch { /* sin caché */ }
 }
 
+// Velocidad máxima (km/h) de una vía según sus etiquetas OSM (la que muestra
+// OpenRailwayMap). Si hay varias (sentidos, «80;60»), la mayor.
+export function velocidadMaxima(tags) {
+  if (!tags) return null;
+  let v = null;
+  for (const k of ['maxspeed', 'maxspeed:forward', 'maxspeed:backward']) {
+    if (!tags[k]) continue;
+    for (const p of String(tags[k]).split(/[;,]/)) {
+      const n = parseFloat(p);
+      if (!Number.isFinite(n) || n <= 0) continue;
+      const kmh = /mph/i.test(p) ? n * 1.609 : n;
+      v = Math.max(v ?? 0, kmh);
+    }
+  }
+  return v;
+}
+
 // Respuesta de Overpass → formato compacto del juego.
 export function convertirOverpass(json) {
   const ways = [];
@@ -46,7 +63,7 @@ export function convertirOverpass(json) {
       const coords = el.geometry.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6)]);
       // Sin ids de nodo, se enlaza por coordenadas (los extremos compartidos coinciden).
       const nodes = el.nodes && el.nodes.length === coords.length ? el.nodes : coords.map((c) => `${c[0]},${c[1]}`);
-      ways.push({ nodes, coords });
+      ways.push({ nodes, coords, vmax: velocidadMaxima(el.tags) });
     } else if (el.tags && el.tags.railway && el.tags.name) {
       const c = el.type === 'node' ? el : el.center;
       if (!c) continue;

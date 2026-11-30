@@ -174,7 +174,7 @@ export default function App() {
           const i = puntos.length - 2;
           const prev = puntos[i];
           const via = prev.id != null && p.id != null ? mapaVias(S.red).get(viaKey(prev.id, p.id)) : null;
-          if (via) tramos[i] = { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente' };
+          if (via) tramos[i] = { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente', minMarcha: via.minMarcha };
           else {
             tramos[i] = pasos.length ? tramoConPasos(posDe(prev), pasos, posDe(p)) : calcularTramo(ferro.g, posDe(prev), posDe(p));
             if (!tramos[i].existente) { tramos[i].comprobando = true; pendiente = [i, tramos[i]]; }
@@ -354,7 +354,7 @@ export default function App() {
             <div className="src"><i className={ferro.estado === 'ok' ? 'real' : ''} /><span>{ferro.estado === 'cargando'
               ? 'Descargando la red ferroviaria real (OpenStreetMap)…'
               : ferro.estado === 'ok'
-                ? `Red ferroviaria real: ${Math.round(ferro.g.km).toLocaleString('es-ES')} km de vía y ${ferro.g.estaciones.length} estaciones (OpenStreetMap).`
+                ? `Red ferroviaria real: ${Math.round(ferro.g.km).toLocaleString('es-ES')} km de vía (${Math.round(100 * ferro.g.kmConVel / ferro.g.km)} % con velocidad máxima) y ${ferro.g.estaciones.length} estaciones (OpenStreetMap).`
                 : 'No se ha podido descargar la red ferroviaria real; podrás construir vía nueva igualmente.'}</span></div>
             <div className="acts" style={{ marginTop: 0 }}>
               {guardada && <button className="btn" onClick={() => empezar(guardada)}>Continuar</button>}

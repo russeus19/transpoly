@@ -1,5 +1,6 @@
 // Red ferroviaria real (OpenStreetMap): grafo de vías, estaciones y rutas por la vía.
 import { distKm, longitudKm, suavizarTrazado } from './geo.js';
+import { OPERACION } from '../config/economia.js';
 
 const CELDA = 0.01; // índice espacial, ~1 km
 
@@ -15,8 +16,9 @@ export function construirGrafoFerro(datos) {
       const a = nodos.get(w.nodes[i - 1]), b = nodos.get(w.nodes[i]);
       if (a === b) continue;
       const km = distKm(a.c, b.c);
-      a.adj.push({ to: b.id, km });
-      b.adj.push({ to: a.id, km });
+      const v = w.vmax || null;
+      a.adj.push({ to: b.id, km, v });
+      b.adj.push({ to: a.id, km, v });
     }
     tramos.push(w.coords);
   }
@@ -26,9 +28,13 @@ export function construirGrafoFerro(datos) {
     if (!grid.has(k)) grid.set(k, []);
     grid.get(k).push(n);
   }
-  let km = 0;
-  for (const t of tramos) for (let i = 1; i < t.length; i++) km += distKm(t[i - 1], t[i]);
-  return { nodos, grid, tramos, estaciones: datos.estaciones, km };
+  let km = 0, kmConVel = 0;
+  datos.ways.forEach((w, j) => {
+    const l = longitudKm(tramos[j]);
+    km += l;
+    if (w.vmax) kmConVel += l;
+  });
+  return { nodos, grid, tramos, vmax: datos.ways.map((w) => w.vmax || null), estaciones: datos.estaciones, km, kmConVel };
 }
 
 export function nodoCercano(g, pos, maxKm) {
@@ -132,10 +138,12 @@ class Monticulo {
 // Mejor camino por la vía entre dos puntos. Se parte de TODAS las vías a menos de
 // RADIO_ENGANCHE_KM de cada punto: en vía doble cada vía es una pieza distinta en OSM
 // y la más cercana puede ser la del otro sentido, o una vía de otro ancho sin conexión.
-// El coste incluye la distancia de enganche en cada extremo.
+// El enganche (de la estación a la vía) se penaliza frente a ir por la vía, para
+// que la ruta empiece y acabe en la vía más próxima y no unos metros más allá.
+const PENAL_ENGANCHE = 3;
 export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCHE_KM) {
-  const origenes = nodosCercanos(g, a, radio);
-  const destinos = new Map(nodosCercanos(g, b, radio).map((x) => [x.nodo.id, x.d]));
+  const origenes = nodosCercanos(g, a, radio).map((x) => ({ ...x, d: x.d * PENAL_ENGANCHE }));
+  const destinos = new Map(nodosCercanos(g, b, radio).map((x) => [x.nodo.id, x.d * PENAL_ENGANCHE]));
   if (!origenes.length || !destinos.size) return null;
   const dist = new Map();
   const prev = new Map();
@@ -154,14 +162,26 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
     if (salida != null && du + salida < mejor) { mejor = du + salida; fin = u; }
     for (const e of g.nodos.get(u).adj) {
       const nd = du + e.km;
-      if (nd < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, nd); prev.set(e.to, u); h.push(nd, e.to); }
+      if (nd < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, nd); prev.set(e.to, { u, e }); h.push(nd, e.to); }
     }
   }
   if (fin == null) return null;
+  // Geometría y tiempo de marcha por la velocidad máxima de cada tramo (OSM),
+  // limitada por la del tren.
   const geom = [];
-  for (let u = fin; u != null; u = prev.get(u)) geom.push(g.nodos.get(u).c);
+  let min = 0, kmSinVel = 0, kmVia = 0;
+  for (let u = fin; u != null; u = prev.get(u)?.u) {
+    geom.push(g.nodos.get(u).c);
+    const p = prev.get(u);
+    if (p) {
+      const v = Math.min(OPERACION.velTrenKmh, p.e.v || OPERACION.velViaSinDatoKmh);
+      if (!p.e.v) kmSinVel += p.e.km;
+      kmVia += p.e.km;
+      min += (p.e.km / v) * 60;
+    }
+  }
   geom.reverse();
-  return { geom, km: mejor };
+  return { geom, km: kmVia + distKm(a, geom[0]) + distKm(b, geom[geom.length - 1]), kmVia, minMarcha: min, kmSinVel };
 }
 
 export const RADIO_CURVA_M = 500; // radio objetivo de las curvas de vía nueva
@@ -183,7 +203,10 @@ export function calcularTramo(g, a, b) {
       const geom = [a, ...r.geom, b];
       let km = 0;
       for (let i = 1; i < geom.length; i++) km += distKm(geom[i - 1], geom[i]);
-      return { geom, km, existente: true };
+      // Los accesos desde la estación hasta la vía, a la velocidad sin dato
+      const extra = Math.max(0, km - r.kmVia);
+      const minMarcha = r.minMarcha + (extra / OPERACION.velViaSinDatoKmh) * 60;
+      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel };
     }
   }
   return { geom: [a, b], km: recta, existente: false };

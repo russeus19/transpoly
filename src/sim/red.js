@@ -134,6 +134,7 @@ export function construirLinea(red, borrador) {
       id: sig++, a: ids[i], b: ids[i + 1],
       tipo: tipoTramo(t, borrador),
       km: t.km, geom: t.geom,
+      ...(t.existente && t.minMarcha != null ? { minMarcha: t.minMarcha } : {}),
     });
   }
   const n = red.lineas.length;
@@ -156,8 +157,24 @@ export function cambiarTrenes(red, lineaId, delta) {
 }
 
 // Tiempo de un tramo entre dos paradas (min), sin la parada.
-export function minutosTramo(km) {
-  return (km / OPERACION.velMaxKmh) * 60 + OPERACION.penalAcelMin;
+export function minutosTramo(km, minMarcha = null) {
+  const marcha = minMarcha != null ? minMarcha : (km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
+  return marcha + OPERACION.penalAcelMin;
+}
+
+// Tiempo de ida de un borrador (marcha + paradas), en minutos.
+export function minutosBorrador(red, borrador) {
+  const estMap = mapaEstaciones(red);
+  const vias = mapaVias(red);
+  let min = 0;
+  for (let i = 0; i + 1 < borrador.puntos.length; i++) {
+    const a = borrador.puntos[i], b = borrador.puntos[i + 1];
+    const via = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
+    if (via) min += minutosTramo(via.km, via.minMarcha);
+    else { const t = tramoBorrador(borrador, i, estMap); min += minutosTramo(t.km, t.minMarcha); }
+    min += OPERACION.paradaMin;
+  }
+  return min;
 }
 
 // Datos operativos de una línea.
@@ -172,7 +189,7 @@ export function infoLinea(red, linea) {
     const via = vias.get(viaKey(a, b));
     const geom = via ? geomVia(via, a, estMap) : [estMap.get(a).pos, estMap.get(b).pos];
     const km = via ? via.km : longitudKm(geom);
-    const min = minutosTramo(km);
+    const min = minutosTramo(km, via ? via.minMarcha : null);
     tramos.push({ km, min });
     geoms.push(geom);
     kmTotal += km;
