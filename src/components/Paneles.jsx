@@ -1,5 +1,6 @@
 import { ECONOMIA, OPERACION, DEMANDA } from '../config/economia.js';
-import { mapaEstaciones, presupuestoBorrador, minutosBorrador } from '../sim/red.js';
+import { useState } from 'react';
+import { mapaEstaciones, presupuestoBorrador, minutosBorrador, COLORES_LINEA } from '../sim/red.js';
 import { eur, num, signo, fechaTxt } from '../juego/partida.js';
 import { METRICAS } from '../juego/geojson.js';
 
@@ -11,7 +12,8 @@ function Cabecera({ titulo, onCerrar }) {
 const Stat = ({ t, v, cls = '' }) => <div className="stat"><small>{t}</small><b className={`num ${cls}`}>{v}</b></div>;
 const tono = (v) => (v >= 0 ? 'pos' : 'neg');
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+  const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
   const p = presupuestoBorrador(S.red, borrador);
   const est = mapaEstaciones(S.red);
   const falta = p.total > S.dinero;
@@ -29,20 +31,24 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   const res = prevision ? prevision.ingresos - prevision.costes : 0;
   return (
     <>
-      <Cabecera titulo="Nueva línea" onCerrar={onCerrar} />
+      <Cabecera titulo={editada ? `Modificar ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
       <div className="seg" role="group" aria-label="Al tocar el mapa">
         <button className={borrador.modo !== 'curva' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca para poner parada</small></button>
         <button className={borrador.modo === 'curva' ? 'on' : ''} onClick={() => onModo('curva')}>Curva<small>toca para guiar la vía</small></button>
       </div>
       <p className="hint">{borrador.modo === 'curva'
         ? `Toca por dónde quieres que pase la vía; la siguiente estación cerrará el tramo con curvas de radio realista.${pendientes ? ` ${pendientes} punto${pendientes === 1 ? '' : 's'} de paso.` : ''}`
+        : editada
+        ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×.'
         : borrador.puntos.length
         ? 'Sigue tocando para añadir paradas. Entre dos puntos junto a la vía real, la línea va por ella y sale mucho más barata.'
         : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
       {borrador.puntos.length > 0 && (
         <div className="stops">{borrador.puntos.map((pt, i) => (
-          <span key={i} className={pt.id == null ? 'n' : ''}>{i + 1}. {pt.id != null ? est.get(pt.id).nombre : pt.nombre}</span>
-        ))}</div>
+          <span key={i} className={pt.id == null ? 'n' : ''}>{i + 1}. {pt.id != null ? est.get(pt.id).nombre : pt.nombre}
+            {borrador.puntos.length > 2 && <button className="mini" onClick={() => onQuitar(i)} aria-label="Quitar parada">×</button>}</span>
+        ))}
+        {borrador.puntos.length > 1 && <button className="mini inv" onClick={onInvertir} disabled={estado.comprobando.length > 0 || estado.puntosComprobando.length > 0}>⇄ Invertir</button>}</div>
       )}
       <div className="seg" role="group" aria-label="Tipo de vía">
         {Object.entries(ECONOMIA.via).filter(([, v]) => !v.soloAuto).map(([k, v]) => (
@@ -53,19 +59,19 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         <div><span>Longitud · tiempo de viaje</span><span>{p.km.toFixed(1)} km · {Math.round(minutosBorrador(S.red, borrador))} min</span></div>
         <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
         <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km)</span><span>{eur(p.costeVias)}</span></div>
-        <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>
+        {!editada && <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>}
         {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
         <div className="tot"><span>Total</span><span className={falta ? 'neg' : ''}>{eur(p.total)}</span></div>
       </div>
       {prevision && (
         <>
           <div className="grid">
-            <Stat t="Viajeros/día" v={'+' + num(prevision.viajeros)} />
+            <Stat t="Viajeros/día" v={signo(prevision.viajeros, num)} />
             <Stat t="Resultado/día" v={signo(res)} cls={tono(res)} />
-            <Stat t="Ingresos/día" v={'+' + eur(prevision.ingresos)} />
-            <Stat t="Costes/día" v={'+' + eur(prevision.costes)} />
+            <Stat t="Ingresos/día" v={signo(prevision.ingresos)} />
+            <Stat t="Costes/día" v={signo(prevision.costes)} />
           </div>
-          {prevision.perdidos > 500 && <p className="warn">Con {OPERACION.trenesIniciales} trenes se quedarán en el andén unos {num(prevision.perdidos)} viajeros al día. Podrás añadir trenes después.</p>}
+          {!editada && prevision.perdidos > 500 && <p className="warn">Con {OPERACION.trenesIniciales} trenes se quedarán en el andén unos {num(prevision.perdidos)} viajeros al día. Podrás añadir trenes después.</p>}
         </>
       )}
       {(estado.comprobando.length > 0 || estado.puntosComprobando.length > 0) && <p className="hint">Comprobando si hay edificios en el trazado y las estaciones…</p>}
@@ -96,13 +102,15 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
       <div className="acts">
         <button className="btn" onClick={onDeshacer} disabled={!borrador.puntos.length && !pendientes}>Deshacer</button>
         <button className="btn" onClick={onCerrar}>Cancelar</button>
-        <button className="btn pri" onClick={onConstruir} disabled={borrador.puntos.length < 2 || falta || bloqueado}>Construir</button>
+        <button className="btn pri" onClick={onConstruir} disabled={borrador.puntos.length < 2 || falta || bloqueado}>{editada ? 'Guardar' : 'Construir'}</button>
       </div>
     </>
   );
 }
 
-export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onCerrar }) {
+export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTrazado, onCambiar, onCerrarLinea, onCerrar }) {
+  const [abierta, setAbierta] = useState(null);
+  const [confirmar, setConfirmar] = useState(null);
   if (!S.red.lineas.length) {
     return (
       <>
@@ -145,6 +153,26 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onCerra
               <small>trenes · cada {Number.isFinite(inf.intervalo) ? `${Math.round(inf.intervalo)} min` : '—'}<br />
                 +{eur(ECONOMIA.tren)} / −{eur(ECONOMIA.tren * ECONOMIA.ventaTrenFactor)}</small>
             </div>
+            {abierta !== l.id
+              ? <div className="acts"><button className="btn" onClick={() => { setAbierta(l.id); setConfirmar(null); }}>Editar</button></div>
+              : (
+                <div className="editar">
+                  <input value={l.nombre} maxLength={14} aria-label="Nombre de la línea" onChange={(e) => onCambiar(l.id, { nombre: e.target.value })} />
+                  <div className="colores">{COLORES_LINEA.map((c) => (
+                    <button key={c} className={c === l.color ? 'on' : ''} style={{ background: c }} onClick={() => onCambiar(l.id, { color: c })} aria-label={`Color ${c}`} />
+                  ))}</div>
+                  {confirmar === l.id
+                    ? <p className="warn">Se venden {l.trenes} trenes por {eur(l.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor)} y se desmantelan las vías y estaciones que solo usa esta línea, sin reembolso.</p>
+                    : null}
+                  <div className="acts">
+                    <button className="btn" onClick={() => setAbierta(null)}>Listo</button>
+                    {confirmar === l.id
+                      ? <button className="btn danger" onClick={() => { onCerrarLinea(l.id); setAbierta(null); setConfirmar(null); }}>Sí, cerrar</button>
+                      : <button className="btn" onClick={() => setConfirmar(l.id)}>Cerrar línea</button>}
+                    <button className="btn pri" onClick={() => onTrazado(l.id)}>Modificar trazado</button>
+                  </div>
+                </div>
+              )}
           </div>
         );
       })}

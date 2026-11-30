@@ -118,7 +118,7 @@ export function presupuestoBorrador(red, borrador) {
   const subterraneas = puntos.filter((p) => p.id == null && !p.real && p.subterranea).length;
   const costeEst = (nuevas - subterraneas) * ECONOMIA.estacion + subterraneas * ECONOMIA.estacionSubterranea +
     reales * ECONOMIA.estacionExistente;
-  const costeTrenes = OPERACION.trenesIniciales * ECONOMIA.tren;
+  const costeTrenes = borrador.editando != null ? 0 : OPERACION.trenesIniciales * ECONOMIA.tren;
   return {
     km, kmNuevos, kmExistentes, nuevas, reales, subterraneas,
     costeEst, costeVias, costeTrenes,
@@ -155,15 +155,86 @@ export function construirLinea(red, borrador) {
       ...(t.sobreVia ? { sobreVia: true } : {}),
     });
   }
-  const n = red.lineas.length;
+  // Edición: la línea conserva id, nombre, color y trenes; cambia su recorrido.
+  if (borrador.editando != null) {
+    const previa = red.lineas.find((l) => l.id === borrador.editando);
+    const linea = { ...previa, estaciones: ids };
+    const r2 = limpiarHuerfanos({ estaciones, vias, lineas: red.lineas.map((l) => (l.id === linea.id ? linea : l)), sig });
+    return { red: r2, linea };
+  }
+  const nombres = new Set(red.lineas.map((l) => l.nombre));
+  let k = 1;
+  while (nombres.has(`C-${k}`)) k++;
+  const usados = new Set(red.lineas.map((l) => l.color));
+  const color = COLORES_LINEA.find((c) => !usados.has(c)) || COLORES_LINEA[red.lineas.length % COLORES_LINEA.length];
   const linea = {
     id: sig++,
-    nombre: `C-${n + 1}`,
-    color: COLORES_LINEA[n % COLORES_LINEA.length],
+    nombre: `C-${k}`,
+    color,
     estaciones: ids,
     trenes: OPERACION.trenesIniciales,
   };
   return { red: { estaciones, vias, lineas: [...red.lineas, linea], sig }, linea };
+}
+
+// Quita las estaciones y vías que ya no usa ninguna línea (se desmantelan sin
+// reembolso y dejan de costar mantenimiento).
+export function limpiarHuerfanos(red) {
+  const est = new Set();
+  const vias = new Set();
+  for (const l of red.lineas) {
+    l.estaciones.forEach((id, i) => {
+      est.add(id);
+      if (i) vias.add(viaKey(l.estaciones[i - 1], id));
+    });
+  }
+  return {
+    ...red,
+    estaciones: red.estaciones.filter((e) => est.has(e.id)),
+    vias: red.vias.filter((v) => vias.has(viaKey(v.a, v.b))),
+  };
+}
+
+// Borrador para modificar el recorrido de una línea construida.
+export function borradorDeLinea(red, linea, tipoVia = 'superficie') {
+  const estMap = mapaEstaciones(red);
+  const vias = mapaVias(red);
+  const tramos = [];
+  for (let i = 1; i < linea.estaciones.length; i++) {
+    const a = linea.estaciones[i - 1], b = linea.estaciones[i];
+    const v = vias.get(viaKey(a, b));
+    tramos.push(v
+      ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha }
+      : { geom: [estMap.get(a).pos, estMap.get(b).pos], km: distKm(estMap.get(a).pos, estMap.get(b).pos), existente: false });
+  }
+  return { tipoVia, modo: 'estacion', puntos: linea.estaciones.map((id) => ({ id })), tramos, pendientes: [], editando: linea.id };
+}
+
+// Invierte el sentido del borrador (para alargar la línea por el otro extremo).
+export function invertirBorrador(b) {
+  const n = b.puntos.length;
+  const puntos = [], tramos = [];
+  for (let j = 0; j < n; j++) {
+    const { pasos, ...p } = b.puntos[n - 1 - j];
+    const origen = j ? b.puntos[n - j].pasos : null;
+    puntos.push(origen && origen.length ? { ...p, pasos: [...origen].reverse() } : p);
+  }
+  for (let j = 1; j < n; j++) {
+    const t = (b.tramos || [])[n - 1 - j];
+    tramos.push(t ? { ...t, geom: [...t.geom].reverse() } : t);
+  }
+  return { ...b, puntos, tramos, pendientes: [] };
+}
+
+// Cierra una línea: vende sus trenes y desmantela lo que solo usaba ella.
+export function cerrarLinea(red, lineaId) {
+  const l = red.lineas.find((x) => x.id === lineaId);
+  const venta = l ? l.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor : 0;
+  return { red: limpiarHuerfanos({ ...red, lineas: red.lineas.filter((x) => x.id !== lineaId) }), venta };
+}
+
+export function editarLinea(red, lineaId, cambios) {
+  return { ...red, lineas: red.lineas.map((l) => (l.id === lineaId ? { ...l, ...cambios } : l)) };
 }
 
 export function cambiarTrenes(red, lineaId, delta) {

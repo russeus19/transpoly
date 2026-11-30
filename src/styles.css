@@ -127,3 +127,12 @@ button{font:inherit;color:inherit}
 .modal i{display:block;height:100%}
 .modal-ley{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
 .modal-ley b{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.mini.inv{font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:var(--line,#0001)}
+.mini:disabled{opacity:.4}
+.editar{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.editar input{font:inherit;font-weight:700;padding:8px 10px;border-radius:10px;border:1px solid #0002;background:transparent;color:inherit}
+.colores{display:flex;flex-wrap:wrap;gap:6px}
+.colores button{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.colores button.on{border-color:currentColor;box-shadow:0 0 0 2px #fff inset}
+.btn.danger{background:#c0271b;color:#fff}
+.editar .acts{flex-wrap:wrap;margin-top:4px}

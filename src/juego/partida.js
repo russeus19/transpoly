@@ -26,7 +26,7 @@ export function eur(v) {
   if (a >= 1e3) return s + Math.round(a / 1e3).toLocaleString('es-ES') + ' k€';
   return s + Math.round(a) + ' €';
 }
-export const signo = (v) => (v > 0 ? '+' : '') + eur(v);
+export const signo = (v, f = eur) => (v > 0 ? '+' : '') + f(v);
 
 export function partidaNueva(ciudadId) {
   return {

@@ -329,3 +329,52 @@ console.log('OK edificios');
   for (let m = 6 * 60; m < 7 * 60; m += 0.5) for (const t of posicionesTrenes(vieja, iv, m)) assert.ok(sobreVia(t.pos), 'partida antigua: fuera de la vía');
   console.log('OK trenes sobre la vía');
 }
+
+// Editar y cerrar líneas
+{
+  const { borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } = await import('../src/sim/red.js');
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  const P = (x) => [-3.7 + x * 0.02, 40.42];
+  let r = redVacia();
+  ({ red: r } = construirLinea(r, { tipoVia: 'superficie', puntos: [0, 1, 2, 3].map((x) => ({ pos: P(x), nombre: `E${x}` })) }));
+  ({ red: r } = construirLinea(r, { tipoVia: 'superficie', puntos: [{ id: r.estaciones[1].id }, { pos: [-3.68, 40.45], nombre: 'N' }] }));
+  const L1 = r.lineas[0];
+  // Sin cambios: coste cero y la red queda igual
+  const b0 = borradorDeLinea(r, L1);
+  assert.equal(presupuestoBorrador(r, b0).total, 0, 'editar sin cambios no cuesta');
+  const r0 = construirLinea(r, b0).red;
+  assert.equal(r0.vias.length, r.vias.length);
+  assert.equal(r0.lineas.length, 2);
+  // Quitar la parada E2 (en medio): nueva vía E1–E3, se desmantela E2 y sus vías
+  const ids = L1.estaciones;
+  const bq = { ...b0, puntos: b0.puntos.filter((p) => p.id !== ids[2]), tramos: [b0.tramos[0], { geom: [P(1), P(3)], km: distKm(P(1), P(3)), existente: false }] };
+  const pq = presupuestoBorrador(r, bq);
+  assert.ok(Math.abs(pq.costeVias - distKm(P(1), P(3)) * ECONOMIA.via.superficie.eurKm) < 1, 'solo se paga el tramo nuevo');
+  const { red: rq, linea: lq } = construirLinea(r, bq);
+  assert.equal(lq.id, L1.id); assert.equal(lq.nombre, L1.nombre); assert.equal(lq.trenes, L1.trenes);
+  assert.deepEqual(lq.estaciones, [ids[0], ids[1], ids[3]]);
+  assert.ok(!rq.estaciones.some((e) => e.id === ids[2]), 'E2 desmantelada');
+  assert.equal(rq.vias.length, 3, 'E0-E1, E1-E3 y E1-N');
+  infoLinea(rq, lq);
+  // Alargar por el principio (invertir y añadir)
+  const bi = invertirBorrador(b0);
+  assert.deepEqual(bi.puntos.map((p) => p.id), [...ids].reverse());
+  assert.deepEqual(bi.tramos[0].geom[0], r.estaciones.find((e) => e.id === ids[3]).pos);
+  const ba = { ...bi, puntos: [...bi.puntos, { pos: P(-1), nombre: 'E-1' }], tramos: [...bi.tramos, { geom: [P(0), P(-1)], km: distKm(P(0), P(-1)), existente: false }] };
+  const { red: ra, linea: la } = construirLinea(r, ba);
+  assert.equal(la.estaciones.length, 5);
+  assert.equal(presupuestoBorrador(r, ba).costeTrenes, 0);
+  for (let m = 6 * 60; m < 7 * 60; m += 3) posicionesTrenes(ra, ra.lineas.map((l) => infoLinea(ra, l)), m);
+  // Nombre y color
+  const re = editarLinea(r, L1.id, { nombre: 'Norte', color: '#123456' });
+  assert.equal(re.lineas[0].nombre, 'Norte');
+  // Cerrar: venta de trenes; E1 sigue (la usa la otra línea), el resto se desmantela
+  const c = cerrarLinea(r, L1.id);
+  assert.equal(c.venta, L1.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor);
+  assert.deepEqual(c.red.estaciones.map((e) => e.nombre).sort(), ['E1', 'N']);
+  assert.equal(c.red.vias.length, 1);
+  // Nueva línea tras cerrar: no repite nombre ni color
+  const { linea: ln } = construirLinea(c.red, { tipoVia: 'superficie', puntos: [{ pos: P(5), nombre: 'X' }, { pos: P(6), nombre: 'Y' }] });
+  assert.ok(ln.nombre !== c.red.lineas[0].nombre && ln.color !== c.red.lineas[0].color);
+  console.log('OK editar y cerrar líneas');
+}
