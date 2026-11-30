@@ -540,3 +540,13 @@ console.log('OK edificios');
   infoLinea(c.red, c.red.lineas[0]);
   console.log('OK desvíos');
 }
+
+// Desvío sobre la vía real: también entre dos nodos muy separados
+{
+  const { construirGrafoFerro, puntoEnVia } = await import('../src/sim/ferro.js');
+  const g = construirGrafoFerro({ ways: [{ nodes: [1, 2], coords: [[-3.70, 40.40], [-3.66, 40.40]] }], estaciones: [] });
+  const r = puntoEnVia(g, [-3.68, 40.4002], 40);
+  assert.ok(r && Math.abs(r.P[1] - 40.40) < 1e-9 && r.d < 25, 'a mitad de un tramo recto de 3,4 km');
+  assert.equal(puntoEnVia(g, [-3.68, 40.401], 40), null, 'a 110 m no');
+  console.log('OK desvío sobre vía real');
+}

@@ -6,7 +6,7 @@ import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm } from './sim/geo.js';
 import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, esDesvio, viaCercana, tramoHastaDesvio, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { edificiosEnTramo, edificiosEnTramoYa, edificiosEnEstacion } from './data/edificios.js';
-import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
+import { construirGrafoFerro, nodoCercano, puntoEnVia, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
@@ -211,14 +211,17 @@ export default function App() {
       // Desvío: punto sin parada sobre una vía (la tuya o la real) desde el que sale vía nueva.
       if (borrador.modo === 'desvio') {
         if (!borrador.puntos.length) return aviso('Empieza la línea en una estación');
-        const vc = viaCercana(S.red, pos, 40);
+        // Tolerancia: unos 25 px en pantalla (con el mapa alejado, más metros).
+        const mPorPx = (156543 * Math.cos((pos[1] * Math.PI) / 180)) / 2 ** map.getZoom();
+        const tol = Math.max(30, 25 * mPorPx);
+        const vc = viaCercana(S.red, pos, tol);
         if (vc) {
           if (Math.min(vc.mA, vc.mB) < 40) return aviso('Demasiado cerca de una estación: sal directamente desde ella');
           return anadir({ desvio: true, pos: vc.P, nombre: 'Desvío', enVia: vc.via.id });
         }
-        const nodo = ferro.g && nodoCercano(ferro.g, pos, 0.06);
-        if (nodo) return anadir({ desvio: true, pos: nodo.nodo.c, nombre: 'Desvío' });
-        return aviso('El desvío tiene que ir sobre una vía: la real o una tuya');
+        const real = puntoEnVia(ferro.g, pos, tol);
+        if (real) return anadir({ desvio: true, pos: real.P, nombre: 'Desvío' });
+        return aviso('El desvío va sobre una vía de tren (marrón o de tus líneas). Pulsa «Estación» para poner paradas.');
       }
       // Junto a la vía real, la estación se coloca sobre ella.
       const cerca = ferro.g && nodoCercano(ferro.g, pos, SNAP_ESTACION_KM);

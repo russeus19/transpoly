@@ -79,6 +79,35 @@ export function velocidadesGeom(g, geom) {
   return vMax ? [vMin, vMax] : null;
 }
 
+// Punto de la vía real más cercano (proyectado sobre el segmento, no solo los nodos,
+// que en tramos rectos pueden estar a cientos de metros): { P, d (m) } o null.
+export function puntoEnVia(g, pos, maxM) {
+  if (!g) return null;
+  if (!g.cajas) {
+    g.cajas = g.tramos.map((cs) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of cs) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      return [x0, y0, x1, y1];
+    });
+  }
+  const mx = 111320 * Math.cos((pos[1] * Math.PI) / 180), my = 110574;
+  const gx = maxM / mx, gy = maxM / my;
+  let mejor = null;
+  g.tramos.forEach((cs, w) => {
+    const c = g.cajas[w];
+    if (pos[0] < c[0] - gx || pos[0] > c[2] + gx || pos[1] < c[1] - gy || pos[1] > c[3] + gy) return;
+    for (let j = 0; j + 1 < cs.length; j++) {
+      const a = cs[j], b = cs[j + 1];
+      const ax = (a[0] - pos[0]) * mx, ay = (a[1] - pos[1]) * my, dx = (b[0] - a[0]) * mx, dy = (b[1] - a[1]) * my;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d <= maxM && (!mejor || d < mejor.d)) mejor = { d, P: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+    }
+  });
+  return mejor;
+}
+
 export function nodoCercano(g, pos, maxKm) {
   const cx = Math.floor(pos[0] / CELDA), cy = Math.floor(pos[1] / CELDA);
   const r = Math.ceil(maxKm / 0.8) + 1;
