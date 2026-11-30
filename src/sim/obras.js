@@ -4,7 +4,8 @@
 // estación o nodo, o en plena vía): ahí se crea el desvío al construir.
 import { distKm, longitudKm, suavizarTrazado } from './geo.js';
 import { ECONOMIA } from '../config/economia.js';
-import { mapaEstaciones, geomVia, nivelesVia, viaCercana, proyectar, partirViaEn, viaKey } from './red.js';
+import { mapaEstaciones, geomVia, nivelesVia, viaCercana, proyectar, partirViaEn, viaKey, redReal } from './red.js';
+import { puntoEnVia } from './ferro.js';
 
 export const RADIO_OBRA_M = 500;
 const LARGO_AGUJA_M = 120; // la vía nueva sale tangente a la existente durante este tramo
@@ -23,6 +24,13 @@ export function engancheEn(red, pos, tolM) {
   if (mejor) return { nodo: mejor.nodo, pos: mejor.pos };
   const vc = viaCercana(red, pos, tolM);
   if (vc && vc.mA > 5 && vc.mB > 5) return { via: vc.via.id, pos: vc.P };
+  // Vía real (también es tuya): el enganche queda sobre su segmento.
+  const g = redReal();
+  const pr = g && g.wayNodes ? puntoEnVia(g, pos, tolM) : null;
+  if (pr) {
+    const ns = g.wayNodes[pr.w];
+    return { osm: [ns[pr.j], ns[pr.j + 1]], pos: pr.P };
+  }
   return null;
 }
 
@@ -30,7 +38,11 @@ export function engancheEn(red, pos, tolM) {
 function direccionEn(red, eng, mx, my) {
   const estMap = mapaEstaciones(red);
   let g = null;
-  if (eng.via != null) {
+  if (eng.osm) {
+    const R = redReal();
+    const a = R && R.nodos.get(eng.osm[0]), b = R && R.nodos.get(eng.osm[1]);
+    if (a && b) g = [a.c, b.c];
+  } else if (eng.via != null) {
     const v = red.vias.find((x) => x.id === eng.via);
     if (v) g = geomVia(v, v.a, estMap);
   } else if (eng.nodo != null) {
@@ -75,13 +87,31 @@ function corte(a, b, c, d) {
   if (Math.abs(den) < 1e-18) return null;
   const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
   const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
-  return t > 0 && t < 1 && u > 0 && u < 1 ? [a[0] + t * r[0], a[1] + t * r[1]] : null;
+  return t > 0 && t < 1 && u >= 0 && u < 1 ? [a[0] + t * r[0], a[1] + t * r[1]] : null; // u: incluye el vértice de la vía, una sola vez
 }
 export function crucesObra(red, obra, coords) {
   if (coords.length < 2) return [];
   const estMap = mapaEstaciones(red);
   const extremos = [coords[0], coords[coords.length - 1]];
   const out = [];
+  // Vía real
+  const R = redReal();
+  if (R && !R.cajas) puntoEnVia(R, coords[0], 1); // prepara las cajas de la vía real
+  if (R) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of coords) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    R.tramos.forEach((cs, w) => {
+      const c = R.cajas ? R.cajas[w] : null;
+      if (c && (c[2] < x0 || c[0] > x1 || c[3] < y0 || c[1] > y1)) return;
+      for (let j = 1; j < cs.length; j++) {
+        for (let i = 1; i < coords.length; i++) {
+          const p = corte(coords[i - 1], coords[i], cs[j - 1], cs[j]);
+          if (!p || extremos.some((e) => distKm(e, p) * 1000 < 30)) continue;
+          out.push({ pos: p, real: true, aNivel: !(R.niveles && R.niveles[w]) });
+        }
+      }
+    });
+  }
   for (const v of red.vias) {
     const g = geomVia(v, v.a, estMap);
     const niv = nivelesVia(v, v.a);
@@ -113,7 +143,10 @@ export function construirObra(red, obra, g) {
       if (via) { const res = partirViaEn(r, via, p.eng.pos); r = res.r; return res.id; }
     }
     const id = r.sig;
-    r = { ...r, sig: r.sig + 1, estaciones: [...r.estaciones, { id, nombre: 'Final de vía', pos: p.pos, desvio: true }] };
+    const nodo = p.eng && p.eng.osm
+      ? { id, nombre: 'Desvío', pos: p.eng.pos, desvio: true, osm: p.eng.osm } // sobre la vía real
+      : { id, nombre: 'Final de vía', pos: p.pos, desvio: true };
+    r = { ...r, sig: r.sig + 1, estaciones: [...r.estaciones, nodo] };
     return id;
   };
   const a = extremo(obra.puntos[0]);

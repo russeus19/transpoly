@@ -1,5 +1,5 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
-import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia, rutaLinea } from '../sim/red.js';
+import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia, rutaLinea, infoLinea } from '../sim/red.js';
 import { circuloPoligono, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { DEMANDA } from '../config/economia.js';
 
@@ -101,7 +101,7 @@ export function redGeo(red) {
   return {
     vias: FC(red.vias.flatMap((v) => trozosPorTunel([{ geom: geomVia(v, v.a, est), niveles: nivelesVia(v, v.a) }])
       .map((t) => linea(t.coords, { tipo: v.tipo, tunel: t.tunel })))),
-    lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(tramosLinea(red, l, est, vias))
+    lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(infoLinea(red, l).piezas)
       .map((t) => linea(t.coords, { id: l.id, color: l.color, nombre: l.nombre, tunel: t.tunel })))),
     estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.desvio ? '' : e.nombre, sub: !!e.subterranea, desvio: !!e.desvio }))),
   };

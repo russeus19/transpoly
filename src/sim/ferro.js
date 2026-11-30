@@ -35,7 +35,7 @@ export function construirGrafoFerro(datos) {
     km += l;
     if (w.vmax) kmConVel += l;
   });
-  const g = { nodos, grid, tramos, niveles: datos.ways.map((w) => w.nivel || 0), vmax: datos.ways.map((w) => w.vmax || null), km, kmConVel };
+  const g = { nodos, grid, tramos, wayNodes: datos.ways.map((w) => w.nodes), niveles: datos.ways.map((w) => w.nivel || 0), vmax: datos.ways.map((w) => w.vmax || null), km, kmConVel };
   // Estaciones sin etiqueta de nivel: subterráneas si la vía más cercana va en túnel.
   g.estaciones = datos.estaciones.map((e) => {
     if (e.sub) return e;
@@ -102,7 +102,7 @@ export function puntoEnVia(g, pos, maxM) {
       const l2 = dx * dx + dy * dy;
       const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
       const d = Math.hypot(ax + t * dx, ay + t * dy);
-      if (d <= maxM && (!mejor || d < mejor.d)) mejor = { d, P: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+      if (d <= maxM && (!mejor || d < mejor.d)) mejor = { d, w, j, t, P: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
     }
   });
   return mejor;
@@ -181,7 +181,7 @@ export function nodosCercanos(g, pos, maxKm) {
   return out;
 }
 
-class Monticulo {
+export class Monticulo {
   constructor() { this.k = []; this.v = []; }
   get size() { return this.k.length; }
   push(k, v) {

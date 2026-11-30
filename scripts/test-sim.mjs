@@ -123,7 +123,7 @@ assert.equal(t2.geom.length, 2);
 const t3 = calcularTramo(null, pA, pB); // sin datos → recta
 assert.equal(t3.existente, false);
 
-// Línea por vía existente: más barata y con canon
+// Línea por vía existente: más barata (la vía real es tuya, sin canon)
 let rf = redVacia();
 const bf = { tipoVia: 'superficie', puntos: [{ pos: pA, nombre: 'Móstoles-El Soto', real: 77 }, { pos: pB, nombre: 'Centro' }], tramos: [t1] };
 const pf = presupuestoBorrador(rf, bf);
@@ -139,7 +139,7 @@ const inf = infoLinea(rf, rf.lineas[0]);
 assert.ok(Math.abs(inf.kmTotal - t1.km) < 1e-9 && inf.kmExistente === inf.kmTotal);
 assert.equal(inf.geoms[0].length, t1.geom.length);
 const cf = costesRed(rf);
-assert.ok(cf.canon > 0);
+assert.equal(cf.canon, 0, "sin canon: la vía real es tuya");
 const posT = posicionesTrenes(rf, [inf], 8 * 60 + 5);
 assert.equal(posT.length, 2);
 // El tren debe ir sobre la vía (cerca de algún nodo), no en la recta
@@ -628,4 +628,60 @@ console.log('OK edificios');
   const e2 = O.engancheEn(r, [P(4)[0] + 0.0001, P(4)[1]], 40);
   assert.equal(e2.nodo, B);
   console.log('OK obras de vía');
+}
+
+// Fase 3: la vía real también es tuya (sin canon): las líneas y las obras la usan
+{
+  const R = await import('../src/sim/red.js');
+  const O = await import('../src/sim/obras.js');
+  const { construirGrafoFerro } = await import('../src/sim/ferro.js');
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  // Vía real recta de 0 a 10 (nodos 500..510), con un ramal en 5 hacia el norte (600..603)
+  const P = (x, y = 0) => [-3.7 + x * 0.01, 40.42 + y * 0.01];
+  const ways = [
+    { nodes: Array.from({ length: 11 }, (_, i) => 500 + i), coords: Array.from({ length: 11 }, (_, i) => P(i)) },
+    { nodes: [505, 600, 601, 602, 603], coords: [P(5), P(5, 1), P(5, 2), P(5, 3), P(5, 4)], nivel: 1 },
+  ];
+  const g = construirGrafoFerro({ ways, estaciones: [] });
+  R.fijarRedReal(g);
+  try {
+    let r = R.redVacia();
+    // Dos estaciones tuyas enganchadas a la vía real (en mitad de segmentos)
+    const eA = O.engancheEn(r, P(1.5, 0.002), 40), eC = O.engancheEn(r, P(5, 3.5), 40);
+    assert.ok(eA.osm && eC.osm, 'enganche sobre la vía real');
+    r = { ...r, estaciones: [{ id: 1, nombre: 'A', pos: eA.pos, osm: eA.osm }, { id: 2, nombre: 'C', pos: eC.pos, osm: eC.osm }], sig: 10 };
+    const lin = { id: 50, nombre: 'C-1', color: '#f00', paradas: [1, 2], trenes: 4 };
+    r = { ...r, lineas: [lin] };
+    const ruta = R.rutaLinea(r, lin);
+    assert.ok(ruta && ruta.includes('o505') && ruta.includes('o602'), 'va por la vía real y gira en el ramal');
+    const inf = infoLinea(r, lin);
+    const esperado = distKm(P(1.5), P(5)) + distKm(P(5), P(5, 3.5));
+    assert.ok(Math.abs(inf.kmTotal - esperado) < 0.01, `km ${inf.kmTotal} vs ${esperado}`);
+    assert.ok(inf.piezas.some((x) => x.niveles && x.niveles[0] === 1), 'el ramal va en túnel');
+    const c = costesRed(r);
+    assert.equal(c.canon, 0, 'sin canon');
+    assert.ok(Math.abs(c.mantenimiento - esperado * ECONOMIA.mantenimientoViaKmDia) < 1, 'mantenimiento de la vía real usada');
+    asignar(madrid, r);
+    for (let m = 6 * 60; m < 7 * 60; m += 5) posicionesTrenes(r, [inf], m);
+    // Obra que sale de la vía real en plena vía y cruza el ramal… sin cruzarlo: va al sur
+    const ini = O.engancheEn(r, P(8, 0.001), 40);
+    const obra = { tipo: 'superficie', puntos: [{ pos: ini.pos, eng: ini }, { pos: P(9, -2) }] };
+    const gO = O.geomObra(r, obra);
+    assert.equal(O.crucesObra(r, obra, gO.coords).length, 0);
+    const res = O.construirObra(r, obra, gO);
+    const nodo = res.red.estaciones.find((x) => x.id === res.a);
+    assert.ok(nodo.osm, 'el desvío queda enganchado a la vía real');
+    // Línea de A al final de la vía nueva: vía real + vía nueva
+    const lin2 = { id: 51, nombre: 'C-2', color: '#0f0', paradas: [1, res.b], trenes: 2 };
+    const r2 = { ...res.red, lineas: [...res.red.lineas, lin2] };
+    const ru2 = R.rutaLinea(r2, lin2);
+    assert.ok(ru2 && ru2.at(-2) === res.a, 'pasa por el desvío y sigue por la vía nueva');
+    // Una obra que cruza la vía real a nivel
+    const obra3 = { tipo: 'superficie', puntos: [{ pos: P(3, -1) }, { pos: P(3, 1) }] };
+    const cr = O.crucesObra(r2, obra3, O.geomObra(r2, obra3).coords);
+    assert.ok(cr.length === 1 && cr[0].real && cr[0].aNivel);
+    const obra4 = { tipo: 'superficie', puntos: [{ pos: P(4, 3) }, { pos: P(6, 3) }] };
+    assert.ok(!O.crucesObra(r2, obra4, O.geomObra(r2, obra4).coords)[0].aNivel, 'el ramal va en túnel: no es cruce a nivel');
+  } finally { R.fijarRedReal(null); }
+  console.log('OK vía real como red propia');
 }

@@ -4,7 +4,7 @@ import { PanelVia, PanelLinea, PanelLineas, PanelDemanda, PanelFinanzas, PanelEs
 import { CIUDADES, ciudadPorId } from './config/cities.js';
 import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm, longitudKm } from './sim/geo.js';
-import { construirLinea, migrarRed, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, caminoRed, encadenar, rutaLinea, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
+import { construirLinea, migrarRed, fijarRedReal, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, caminoRed, encadenar, rutaLinea, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { edificiosEnTramo, edificiosEnTramoYa, edificiosEnEstacion } from './data/edificios.js';
 import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
@@ -68,7 +68,7 @@ export default function App() {
   useEffect(() => {
     let vivo = true;
     cargarFerrocarril()
-      .then((d) => { if (vivo) setFerro({ estado: 'ok', g: construirGrafoFerro(d) }); })
+      .then((d) => { if (vivo) { const g = construirGrafoFerro(d); fijarRedReal(g); setFerro({ estado: 'ok', g }); } })
       .catch((e) => { if (vivo) setFerro({ estado: 'error', g: null, msg: e.message }); });
     return () => { vivo = false; };
   }, []);
@@ -90,9 +90,10 @@ export default function App() {
 
   const prep = useMemo(() => (datos ? prepararCiudad(datos) : null), [datos]);
   const red = S ? S.red : null;
-  const infos = useMemo(() => (red ? red.lineas.map((l) => infoLinea(red, l)) : []), [red]);
-  const asig = useMemo(() => (prep && red ? asignar(prep, red) : null), [prep, red]);
-  const costes = useMemo(() => (red ? costesRed(red) : null), [red]);
+  // ferro.g: al cargar la vía real cambian las rutas posibles de las líneas.
+  const infos = useMemo(() => (red ? red.lineas.map((l) => infoLinea(red, l)) : []), [red, ferro.g]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asig = useMemo(() => (prep && red ? asignar(prep, red) : null), [prep, red, ferro.g]); // eslint-disable-line react-hooks/exhaustive-deps
+  const costes = useMemo(() => (red ? costesRed(red) : null), [red, ferro.g]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const aviso = useCallback((txt) => {
     const id = Math.random();
@@ -126,7 +127,7 @@ export default function App() {
   // Capas del mapa
   const capaDemanda = useMemo(() => (prep ? zonasGeo(prep, asig, metrica) : null), [prep, asig, metrica]);
   const geoSel = useMemo(() => (prep ? seleccionGeo(prep, zonaSel) : null), [prep, zonaSel]);
-  const geoRed = useMemo(() => (red ? redGeo(red) : null), [red]);
+  const geoRed = useMemo(() => (red ? redGeo(red) : null), [red, ferro.g]); // eslint-disable-line react-hooks/exhaustive-deps
   const geoBorr = useMemo(() => (red ? borradorGeo(red, borrador) : null), [red, borrador]);
   // Obra de vía en curso
   const [obra, setObra] = useState(null);

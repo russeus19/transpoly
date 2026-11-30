@@ -1,6 +1,7 @@
 // Red ferroviaria del jugador: estaciones, vías y líneas. Funciones puras (no mutan).
 import { distKm, longitudKm } from './geo.js';
 import { ECONOMIA, OPERACION } from '../config/economia.js';
+import { Monticulo } from './ferro.js';
 
 export const COLORES_LINEA = [
   '#4fb0e5', '#e2001a', '#f2b800', '#0a7c3e', '#a05a2c',
@@ -25,10 +26,101 @@ export function migrarRed(red) {
   };
 }
 
+// ---------- La red completa: la vía real (OSM) también es tuya ----------
+// El grafo de la vía real se fija una vez cargado; las líneas pueden ir por él.
+// Sus nodos se identifican como «o<id OSM>»; los de tu red, por su número.
+let REAL = null;
+export function fijarRedReal(g) { REAL = g; cacheGrafo = new WeakMap(); cacheRutas = new WeakMap(); cacheInfo = new WeakMap(); }
+export const redReal = () => REAL;
+const minDe = (km, v) => (km / Math.min(OPERACION.velTrenKmh, v || OPERACION.velViaSinDatoKmh)) * 60;
+
+function baseReal(g) {
+  if (g._base) return g._base;
+  const ady = new Map();
+  for (const n of g.nodos.values()) {
+    const u = `o${n.id}`;
+    const lista = [];
+    for (const e of n.adj) {
+      const w = `o${e.to}`;
+      lista.push({ to: w, km: e.km, min: minDe(e.km, e.v), real: true, a: u, geom: [n.c, g.nodos.get(e.to).c], niveles: e.n ? [e.n] : null, vVia: e.v ? [e.v, e.v] : null });
+    }
+    ady.set(u, lista);
+  }
+  g._base = ady;
+  return ady;
+}
+let cacheGrafo = new WeakMap();
+// Vecinos de un nodo en la red completa: vía real + tus vías + enganches de tus
+// nodos sobre la vía real (osm: [a, b] = el segmento real en que están).
+function grafoTotal(red) {
+  let gt = cacheGrafo.get(red);
+  if (gt) return gt;
+  const base = REAL ? baseReal(REAL) : new Map();
+  const extra = new Map();
+  const add = (u, e) => { if (!extra.has(u)) extra.set(u, []); extra.get(u).push(e); };
+  const estMap = mapaEstaciones(red);
+  for (const v of red.vias) {
+    const g = geomVia(v, v.a, estMap);
+    const niv = nivelesVia(v, v.a);
+    const min = v.minMarcha != null ? v.minMarcha : (v.km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
+    const e = { km: v.km, min, via: v, a: v.a, geom: g, niveles: niv, vVia: v.vVia || null };
+    add(v.a, { ...e, to: v.b });
+    add(v.b, { ...e, to: v.a });
+  }
+  if (REAL) {
+    for (const x of red.estaciones) {
+      if (!x.osm) continue;
+      for (const o of x.osm) {
+        const n = REAL.nodos.get(o);
+        if (!n) continue;
+        const km = distKm(x.pos, n.c);
+        const ar = n.adj.find((q) => x.osm.includes(q.to));
+        const e = { km, min: minDe(km, ar && ar.v), real: true, a: x.id, geom: [x.pos, n.c], niveles: ar && ar.n ? [ar.n] : null, vVia: ar && ar.v ? [ar.v, ar.v] : null };
+        add(x.id, { ...e, to: `o${o}` });
+        add(`o${o}`, { ...e, to: x.id });
+      }
+    }
+  }
+  gt = { vecinos: (u) => { const b = base.get(u), x = extra.get(u); return b && x ? [...b, ...x] : b || x || []; } };
+  cacheGrafo.set(red, gt);
+  return gt;
+}
+// Arista entre dos nodos consecutivos de una ruta (la más corta si hay varias).
+function arista(gt, u, w) {
+  let m = null;
+  for (const e of gt.vecinos(u)) if (e.to === w && (!m || e.km < m.km)) m = e;
+  return m;
+}
+const geomDesde = (e, u) => (e.a === u ? e.geom : [...e.geom].reverse());
+const nivDesde = (e, u) => (!e.niveles ? null : e.niveles.length === 1 ? e.niveles : e.a === u ? e.niveles : [...e.niveles].reverse());
+
+// Camino más rápido por la red completa entre dos nodos.
+export function caminoTotal(red, desde, hasta) {
+  const gt = grafoTotal(red);
+  const dist = new Map([[desde, 0]]), prev = new Map(), hechos = new Set();
+  const h = new Monticulo();
+  h.push(0, desde);
+  while (h.size) {
+    const [d, u] = h.pop();
+    if (hechos.has(u)) continue;
+    hechos.add(u);
+    if (u === hasta) break;
+    for (const e of gt.vecinos(u)) {
+      const nd = d + e.min;
+      if (nd < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, nd); prev.set(e.to, u); h.push(nd, e.to); }
+    }
+  }
+  if (!hechos.has(hasta)) return null;
+  const camino = [hasta];
+  while (camino[0] !== desde) camino.unshift(prev.get(camino[0]));
+  return camino;
+}
+
 // ¿Recorre la ruta vías que existen y pasa por las paradas en orden?
-function rutaValida(vias, ruta, paradas) {
+function rutaValida(red, ruta, paradas) {
   if (!ruta || ruta.length < 2) return false;
-  for (let i = 1; i < ruta.length; i++) if (!vias.has(viaKey(ruta[i - 1], ruta[i]))) return false;
+  const gt = grafoTotal(red);
+  for (let i = 1; i < ruta.length; i++) if (!arista(gt, ruta[i - 1], ruta[i])) return false;
   let p = 0;
   for (const id of ruta) if (id === paradas[p]) p++;
   return p === paradas.length && ruta[0] === paradas[0] && ruta[ruta.length - 1] === paradas[paradas.length - 1];
@@ -65,12 +157,20 @@ export function caminoRed(red, desde, hasta, vias = mapaVias(red)) {
 
 // Ruta de una línea: la guardada si sigue siendo válida; si no, se vuelve a trazar
 // por el camino más rápido entre paradas consecutivas. null si no hay camino.
+let cacheRutas = new WeakMap();
 export function rutaLinea(red, linea) {
-  const vias = mapaVias(red);
-  if (rutaValida(vias, linea.ruta, linea.paradas)) return linea.ruta;
+  let porRed = cacheRutas.get(red);
+  if (!porRed) { porRed = new WeakMap(); cacheRutas.set(red, porRed); }
+  if (porRed.has(linea)) return porRed.get(linea);
+  const r = trazar(red, linea);
+  porRed.set(linea, r);
+  return r;
+}
+function trazar(red, linea) {
+  if (rutaValida(red, linea.ruta, linea.paradas)) return linea.ruta;
   const ruta = [linea.paradas[0]];
   for (let i = 1; i < linea.paradas.length; i++) {
-    const c = caminoRed(red, linea.paradas[i - 1], linea.paradas[i], vias);
+    const c = caminoTotal(red, linea.paradas[i - 1], linea.paradas[i]);
     if (!c) return null;
     ruta.push(...c.slice(1));
   }
@@ -503,25 +603,38 @@ export function minutosBorrador(red, borrador) {
 
 // Datos operativos de una línea, por tramos entre paradas consecutivas (cada tramo
 // puede recorrer varias vías y pasar por nodos sin parar).
+let cacheInfo = new WeakMap();
 export function infoLinea(red, linea) {
+  let m = cacheInfo.get(red);
+  if (!m) { m = new WeakMap(); cacheInfo.set(red, m); }
+  if (!m.has(linea)) m.set(linea, calcInfo(red, linea));
+  return m.get(linea);
+}
+function calcInfo(red, linea) {
   const estMap = mapaEstaciones(red);
-  const vias = mapaVias(red);
+  const gt = grafoTotal(red);
   const ruta = rutaLinea(red, linea);
   const tramos = [];
   const geoms = [];
+  const piezas = []; // cada arista recorrida, con su nivel (para dibujar túneles)
+  const reales = []; // aristas de vía real recorridas (para el mantenimiento)
   let kmTotal = 0, kmExistente = 0, minIda = 0;
   if (ruta) {
     let p = 1, act = null;
     for (let k = 1; k < ruta.length; k++) {
       const a = ruta[k - 1], b = ruta[k];
-      const via = vias.get(viaKey(a, b));
+      const e = arista(gt, a, b);
       if (!act) act = { a: linea.paradas[p - 1], geoms: [], km: 0, marcha: 0, kmEx: 0, vMin: Infinity, vMax: 0 };
-      const km = via.km;
-      act.geoms.push(geomVia(via, a, estMap));
+      const km = e.km;
+      const g = geomDesde(e, a);
+      act.geoms.push(g);
+      piezas.push({ geom: g, niveles: nivDesde(e, a) });
       act.km += km;
-      act.marcha += via.minMarcha != null ? via.minMarcha : (km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
-      if (via.tipo === 'existente') act.kmEx += km;
-      if (via.vVia) { act.vMin = Math.min(act.vMin, via.vVia[0]); act.vMax = Math.max(act.vMax, via.vVia[1]); }
+      act.marcha += e.min;
+      const existente = e.real || (e.via && e.via.tipo === 'existente');
+      if (existente) act.kmEx += km;
+      if (e.real) { const [x, y] = [String(a), String(b)].sort(); reales.push(`${x}|${y}|${km}`); }
+      if (e.vVia) { act.vMin = Math.min(act.vMin, e.vVia[0]); act.vMax = Math.max(act.vMax, e.vVia[1]); }
       if (b === linea.paradas[p]) {
         const min = act.marcha + OPERACION.penalAcelMin;
         tramos.push({ a: act.a, b, km: act.km, min, parada: true, existente: act.kmEx > act.km / 2, kmExistente: act.kmEx, vVia: act.vMax ? [act.vMin, act.vMax] : null });
@@ -537,7 +650,7 @@ export function infoLinea(red, linea) {
   const ciclo = 2 * minIda + 2 * OPERACION.retornoMin;
   const intervalo = linea.trenes > 0 && ruta ? ciclo / linea.trenes : Infinity;
   return {
-    ruta, sinRuta: !ruta, tramos, geoms, kmTotal, kmExistente, minIda, ciclo, intervalo,
+    ruta, sinRuta: !ruta, tramos, geoms, piezas, reales, kmTotal, kmExistente, minIda, ciclo, intervalo,
     trenesHora: linea.trenes > 0 && ruta ? 60 / intervalo : 0,
     coords: linea.paradas.map((id) => estMap.get(id).pos),
   };
@@ -557,7 +670,10 @@ export function costesRed(red) {
     canon += c;
     porLinea[l.id] = tkm * ECONOMIA.costeTrenKm + c;
   }
-  const kmVia = red.vias.reduce((s, v) => s + v.km, 0);
+  // Mantenimiento: tus vías y los km de vía real que recorren tus líneas.
+  const realesUsadas = new Map();
+  for (const l of red.lineas) for (const k of infoLinea(red, l).reales) realesUsadas.set(k.split('|').slice(0, 2).join('|'), +k.split('|')[2]);
+  const kmVia = red.vias.reduce((s, v) => s + v.km, 0) + [...realesUsadas.values()].reduce((s, x) => s + x, 0);
   const operacion = trenKmDia * ECONOMIA.costeTrenKm;
   const mantenimiento = kmVia * ECONOMIA.mantenimientoViaKmDia;
   const estaciones = red.estaciones.reduce((s, e) => s + (e.desvio ? 0 : e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);

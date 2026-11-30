@@ -6,15 +6,15 @@ export const ECONOMIA = {
 
   // Construcción (€)
   estacion: 8e6,
-  estacionExistente: 2e6, // adaptar una estación real (andenes, venta, accesos)
+  estacionExistente: 0, // las estaciones reales ya son tuyas
   estacionSubterranea: 35e6, // cajón bajo la ciudad, accesos y ventilación
   via: {
     superficie: { nombre: 'Superficie', eurKm: 10e6 },
     viaducto: { nombre: 'Viaducto', eurKm: 25e6 },
     tunel: { nombre: 'Túnel', eurKm: 60e6 },
-    existente: { nombre: 'Vía existente', eurKm: 1e6, soloAuto: true }, // adaptación de vía real
+    existente: { nombre: 'Vía existente', eurKm: 0, soloAuto: true }, // la vía real ya es tuya
   },
-  canonTrenKm: 3, // €/tren-km por circular por vía existente (canon al administrador)
+  canonTrenKm: 0, // el jugador es también el administrador de la vía: sin canon
   tren: 6.5e6, // unidad tipo Civia
   ventaTrenFactor: 0.5,
 
