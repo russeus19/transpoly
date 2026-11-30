@@ -1,6 +1,6 @@
 import { ECONOMIA, OPERACION, DEMANDA } from '../config/economia.js';
 import { useState } from 'react';
-import { mapaEstaciones, presupuestoBorrador, minutosBorrador, tramosBorrador, COLORES_LINEA } from '../sim/red.js';
+import { mapaEstaciones, COLORES_LINEA } from '../sim/red.js';
 import { eur, num, signo, fechaTxt } from '../juego/partida.js';
 import { METRICAS } from '../juego/geojson.js';
 
@@ -37,7 +37,31 @@ function ListaTramos({ tramos, nombre }) {
   );
 }
 
-export function PanelVia({ S, obra, g, edif, cruces, modo, onModo, viaSel, usadaPor, onDemoler, onTipo, onDeshacer, onCerrar, onConstruir }) {
+function PanelEstPend({ S, p, onSubterranea, onConstruir, onCancelar }) {
+  if (!p) return <p className="hint">Toca sobre una vía (tuya o la real marrón) donde quieras la estación. Si ahí la vía va en túnel, será subterránea.</p>;
+  const sub = p.tunel || p.subterranea;
+  const coste = sub ? ECONOMIA.estacionSubterranea : ECONOMIA.estacion;
+  const choca = !sub && p.edificios > 0;
+  const donde = p.nodo != null ? 'en un desvío o final de vía' : p.via != null ? 'sobre tu vía' : 'sobre la vía real';
+  return (
+    <>
+      <div className="rows">
+        <div><span>Estación</span><span>{p.nombre}</span></div>
+        <div><span>Dónde</span><span>{donde}{p.tunel ? ' (en túnel)' : ''}</span></div>
+        <div className="tot"><span>Coste</span><span className={coste > S.dinero ? 'neg' : ''}>{eur(coste)}</span></div>
+      </div>
+      {p.comprobando && <p className="hint">Comprobando edificios…</p>}
+      {p.edificios > 0 && !p.tunel && <p className={choca ? 'warn' : 'hint'}>Hay {p.edificios} edificio{p.edificios === 1 ? '' : 's'} en el sitio{choca ? ': solo puede ser subterránea.' : '.'}</p>}
+      {!p.tunel && <label className="chk"><input type="checkbox" checked={!!p.subterranea} onChange={onSubterranea} /> Subterránea (+{eur(ECONOMIA.estacionSubterranea - ECONOMIA.estacion)})</label>}
+      <div className="acts">
+        <button className="btn" onClick={onCancelar}>Cancelar</button>
+        <button className="btn pri" onClick={onConstruir} disabled={p.comprobando || choca || coste > S.dinero}>Construir estación</button>
+      </div>
+    </>
+  );
+}
+
+export function PanelVia({ S, obra, g, edif, cruces, modo, onModo, viaSel, usadaPor, onDemoler, onTipo, onDeshacer, onCerrar, onConstruir, estPend, onSubterranea, onConstruirEst, onCancelarEst }) {
   const n = obra.puntos.length;
   const coste = g.km * ECONOMIA.via[obra.tipo].eurKm;
   const aNivel = obra.tipo === 'superficie' ? cruces.filter((c) => c.aNivel).length : 0;
@@ -52,9 +76,12 @@ export function PanelVia({ S, obra, g, edif, cruces, modo, onModo, viaSel, usada
       <Cabecera titulo="Vía" onCerrar={onCerrar} />
       <div className="seg" role="group" aria-label="Herramienta">
         <button className={modo === 'construir' ? 'on' : ''} onClick={() => onModo('construir')}>Construir<small>toca punto a punto</small></button>
+        <button className={modo === 'estacion' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca sobre una vía</small></button>
         <button className={modo === 'demoler' ? 'on' : ''} onClick={() => onModo('demoler')}>Demoler<small>toca una vía tuya</small></button>
       </div>
-      {modo === 'demoler' ? (
+      {modo === 'estacion' ? (
+        <PanelEstPend S={S} p={estPend} onSubterranea={onSubterranea} onConstruir={onConstruirEst} onCancelar={onCancelarEst} />
+      ) : modo === 'demoler' ? (
         <>
           <p className="hint">{viaInfo ? `Vía de ${viaInfo.km.toFixed(1)} km (${ECONOMIA.via[viaInfo.tipo]?.nombre.toLowerCase() || viaInfo.tipo}).` : 'Toca una vía tuya para demolerla. Solo se puede si ninguna línea pasa por ella; no se recupera el dinero.'}</p>
           {viaInfo && usadaPor.length > 0 && <p className="warn">No se puede: la usa{usadaPor.length > 1 ? 'n' : ''} {usadaPor.map((l) => l.nombre).join(', ')}.</p>}
@@ -94,55 +121,37 @@ export function PanelVia({ S, obra, g, edif, cruces, modo, onModo, viaSel, usada
   );
 }
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, lineaB, sinCamino, prevision, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+  const est = mapaEstaciones(borrador.red);
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
-  const p = presupuestoBorrador(S.red, borrador);
-  const est = mapaEstaciones(S.red);
-  const falta = p.total > S.dinero;
-  const pendientes = (borrador.pendientes || []).length;
-  const radios = (borrador.tramos || []).map((t) => (t && Number.isFinite(t.radioMinM) ? t.radioMinM : Infinity));
-  const radioMin = Math.min(Infinity, ...radios);
-  const nombrePunto = (pt) => (pt.id != null ? est.get(pt.id).nombre : pt.nombre);
-  const tramoTxt = (i) => `${nombrePunto(borrador.puntos[i])} → ${nombrePunto(borrador.puntos[i + 1])}`;
-  const extraTunel = (i) => borrador.tramos[i].km * (ECONOMIA.via.tunel.eurKm - ECONOMIA.via[borrador.tipoVia].eurKm);
-  const enTunel = (borrador.tramos || []).map((t, i) => (t && t.tunel && !t.existente ? i : -1)).filter((i) => i >= 0);
-  const subterraneas = borrador.puntos.map((pt, i) => (pt.subterranea && pt.id == null && !pt.real ? i : -1)).filter((i) => i >= 0);
-  const esD = (pt) => !!(pt && (pt.desvio || (pt.id != null && est.get(pt.id).desvio)));
-  const extremoDesvio = borrador.puntos.length > 1 && (esD(borrador.puntos[0]) || esD(borrador.puntos[borrador.puntos.length - 1]));
-  const bloqueado = extremoDesvio || estado.choques.length > 0 || estado.comprobando.length > 0 ||
-    estado.puntosChoque.length > 0 || estado.puntosComprobando.length > 0;
-  const sinComprobar = estado.sinComprobar.length + estado.puntosSinComprobar.length;
+  const n = borrador.paradas.length;
+  const info = lineaB && lineaB.info;
+  const coste = editada ? 0 : OPERACION.trenesIniciales * ECONOMIA.tren;
+  const falta = coste > S.dinero;
+  const nombre = (id) => est.get(id)?.nombre || '?';
   const res = prevision ? prevision.ingresos - prevision.costes : 0;
   return (
     <>
-      <Cabecera titulo={editada ? `Modificar ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
-      <p className="hint">{editada
-        ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×. Arrastra el punto blanco de un tramo nuevo para curvarlo.'
-        : borrador.puntos.length
-        ? 'Toca para añadir paradas. Arrastra el punto blanco de un tramo nuevo para curvarlo; mantén pulsado un punto para quitarlo. Para salirte de una vía que ya existe, agarra el trazado rojo continuo donde quieras separarte y tira. Junto a la vía real, la línea va por ella y sale mucho más barata.'
-        : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
-      {borrador.puntos.length > 0 && (
-        <div className="stops">{borrador.puntos.map((pt, i) => (
-          <span key={i} className={pt.id == null ? 'n' : ''}>{esD(pt) ? '↳ Desvío' : `${i + 1}. ${pt.id != null ? est.get(pt.id).nombre : pt.nombre}`}
-            {borrador.puntos.length > 2 && <button className="mini" onClick={() => onQuitar(i)} aria-label="Quitar parada">×</button>}</span>
+      <Cabecera titulo={editada ? `Paradas de ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
+      <p className="hint">{n === 0
+        ? 'Toca las estaciones por las que pasará, en orden: las tuyas o las reales (marrones). La línea va sola por la vía que haya.'
+        : 'Sigue tocando estaciones. Si tocas una que está en el recorrido, se intercala. Las estaciones nuevas se ponen en Vía → Estación.'}</p>
+      {n > 0 && (
+        <div className="stops">{borrador.paradas.map((id, i) => (
+          <span key={id}>{i + 1}. {nombre(id)}<button className="mini" onClick={() => onQuitar(i)} aria-label="Quitar parada">×</button></span>
         ))}
-        {borrador.puntos.length > 1 && <button className="mini inv" onClick={onInvertir} disabled={estado.comprobando.length > 0 || estado.puntosComprobando.length > 0}>⇄ Invertir</button>}</div>
+        {n > 1 && <button className="mini inv" onClick={onInvertir}>⇄ Invertir</button>}</div>
       )}
-      <div className="seg" role="group" aria-label="Tipo de vía">
-        {Object.entries(ECONOMIA.via).filter(([, v]) => !v.soloAuto).map(([k, v]) => (
-          <button key={k} className={borrador.tipoVia === k ? 'on' : ''} onClick={() => onTipo(k)}>{v.nombre}<small>{eur(v.eurKm)}/km</small></button>
-        ))}
-      </div>
-      <div className="rows">
-        <div><span>Longitud · tiempo de viaje</span><span>{p.km.toFixed(1)} km · {Math.round(minutosBorrador(S.red, borrador))} min</span></div>
-        <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
-        <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km{p.kmCompartidos > 0.05 ? ` · ya tuya ${p.kmCompartidos.toFixed(1)} km` : ''})</span><span>{eur(p.costeVias)}</span></div>
-        {(p.kmTunel > 0.05 || p.kmViaducto > 0.05) && <div><span>Superficie · túnel · viaducto</span><span>{(p.km - p.kmTunel - p.kmViaducto).toFixed(1)} · {p.kmTunel.toFixed(1)} · {p.kmViaducto.toFixed(1)} km</span></div>}
-        {!editada && <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>}
-        {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
-        <div className="tot"><span>Total</span><span className={falta ? 'neg' : ''}>{eur(p.total)}</span></div>
-      </div>
-      <ListaTramos tramos={tramosBorrador(S.red, borrador)} nombre={(k) => nombrePunto(borrador.puntos[k])} />
+      {sinCamino.length > 0 && sinCamino.map((i) => (
+        <p className="warn" key={i}>No hay vía entre {nombre(borrador.paradas[i])} y {nombre(borrador.paradas[i + 1])}. Constrúyela con la herramienta Vía.</p>
+      ))}
+      {info && !info.sinRuta && (
+        <div className="rows">
+          <div><span>Longitud · tiempo de viaje</span><span>{info.kmTotal.toFixed(1)} km · {Math.round(info.minIda)} min</span></div>
+          {!editada && <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(coste)}</span></div>}
+        </div>
+      )}
+      {info && !info.sinRuta && <ListaTramos tramos={info.tramos} nombre={(k) => nombre(borrador.paradas[k])} />}
       {prevision && (
         <>
           <div className="grid">
@@ -154,36 +163,11 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
           {!editada && prevision.perdidos > 500 && <p className="warn">Con {OPERACION.trenesIniciales} trenes se quedarán en el andén unos {num(prevision.perdidos)} viajeros al día. Podrás añadir trenes después.</p>}
         </>
       )}
-      {(estado.comprobando.length > 0 || estado.puntosComprobando.length > 0) && <p className="hint">Comprobando si hay edificios en el trazado y las estaciones…</p>}
-      {estado.puntosChoque.map((i) => (
-        <div className="choque" key={`e${i}`}>
-          <p className="warn">La estación {borrador.puntos[i].nombre} queda sobre {borrador.puntos[i].edificios} edificio{borrador.puntos[i].edificios === 1 ? '' : 's'}.</p>
-          <button className="btn" onClick={() => onSubterranea(i)}>Hacerla subterránea (+{eur(ECONOMIA.estacionSubterranea - ECONOMIA.estacion)})</button>
-        </div>
-      ))}
-      {estado.choques.map((i) => (
-        <div className="choque" key={i}>
-          <p className="warn">{tramoTxt(i)} atraviesa {borrador.tramos[i].edificios} edificio{borrador.tramos[i].edificios === 1 ? '' : 's'}. No se puede construir en {ECONOMIA.via[borrador.tipoVia].nombre.toLowerCase()}.</p>
-          <button className="btn" onClick={() => onTunel(i)}>Hacerlo en túnel (+{eur(extraTunel(i))})</button>
-        </div>
-      ))}
-      {enTunel.length > 0 && (
-        <div className="stops">{enTunel.map((i) => (
-          <span key={i}>{tramoTxt(i)} en túnel <button className="mini" onClick={() => onTunel(i)} aria-label="Quitar túnel">×</button></span>
-        ))}</div>
-      )}
-      {subterraneas.length > 0 && (
-        <div className="stops">{subterraneas.map((i) => (
-          <span key={i}>{borrador.puntos[i].nombre} subterránea <button className="mini" onClick={() => onSubterranea(i)} aria-label="Quitar subterránea">×</button></span>
-        ))}</div>
-      )}
-      {sinComprobar > 0 && <p className="note">No se ha podido comprobar si hay edificios en {sinComprobar} tramo{sinComprobar === 1 ? '' : 's'} o estación{sinComprobar === 1 ? '' : 'es'}.</p>}
-      {extremoDesvio && <p className="warn">La línea tiene que empezar y acabar en una estación, no en un desvío.</p>}
       {falta && <p className="warn">No tienes dinero suficiente ({eur(S.dinero)}).</p>}
       <div className="acts">
-        <button className="btn" onClick={onDeshacer} disabled={!borrador.puntos.length && !pendientes}>Deshacer</button>
+        <button className="btn" onClick={onDeshacer} disabled={!n}>Deshacer</button>
         <button className="btn" onClick={onCerrar}>Cancelar</button>
-        <button className="btn pri" onClick={onConstruir} disabled={borrador.puntos.length < 2 || falta || bloqueado}>{editada ? 'Guardar' : 'Construir'}</button>
+        <button className="btn pri" onClick={onConstruir} disabled={n < 2 || falta || !info || info.sinRuta}>{editada ? 'Guardar' : 'Crear línea'}</button>
       </div>
     </>
   );
@@ -245,14 +229,14 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTraza
                     <button key={c} className={c === l.color ? 'on' : ''} style={{ background: c }} onClick={() => onCambiar(l.id, { color: c })} aria-label={`Color ${c}`} />
                   ))}</div>
                   {confirmar === l.id
-                    ? <p className="warn">Se venden {l.trenes} trenes por {eur(l.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor)} y se desmantelan las vías y estaciones que solo usa esta línea, sin reembolso.</p>
+                    ? <p className="warn">Se venden {l.trenes} trenes por {eur(l.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor)}. Las vías y estaciones se quedan.</p>
                     : null}
                   <div className="acts">
                     <button className="btn" onClick={() => setAbierta(null)}>Listo</button>
                     {confirmar === l.id
                       ? <button className="btn danger" onClick={() => { onCerrarLinea(l.id); setAbierta(null); setConfirmar(null); }}>Sí, cerrar</button>
                       : <button className="btn" onClick={() => setConfirmar(l.id)}>Cerrar línea</button>}
-                    <button className="btn pri" onClick={() => onTrazado(l.id)}>Modificar trazado</button>
+                    <button className="btn pri" onClick={() => onTrazado(l.id)}>Modificar paradas</button>
                   </div>
                 </div>
               )}

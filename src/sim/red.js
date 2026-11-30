@@ -544,11 +544,12 @@ export function invertirBorrador(b) {
   return { ...b, puntos, tramos, pendientes: [] };
 }
 
-// Cierra una línea: vende sus trenes y desmantela lo que solo usaba ella.
+// Cierra una línea: vende sus trenes. Las vías y estaciones se quedan (son
+// infraestructura; se demuelen aparte).
 export function cerrarLinea(red, lineaId) {
   const l = red.lineas.find((x) => x.id === lineaId);
   const venta = l ? l.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor : 0;
-  return { red: limpiarHuerfanos({ ...red, lineas: red.lineas.filter((x) => x.id !== lineaId) }), venta };
+  return { red: { ...red, lineas: red.lineas.filter((x) => x.id !== lineaId) }, venta };
 }
 
 export function editarLinea(red, lineaId, cambios) {
@@ -676,7 +677,9 @@ export function costesRed(red) {
   const kmVia = red.vias.reduce((s, v) => s + v.km, 0) + [...realesUsadas.values()].reduce((s, x) => s + x, 0);
   const operacion = trenKmDia * ECONOMIA.costeTrenKm;
   const mantenimiento = kmVia * ECONOMIA.mantenimientoViaKmDia;
-  const estaciones = red.estaciones.reduce((s, e) => s + (e.desvio ? 0 : e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);
+  // Estaciones: las que tienen servicio (son parada de alguna línea).
+  const conServicio = new Set(red.lineas.flatMap((l) => l.paradas));
+  const estaciones = red.estaciones.reduce((s, e) => s + (e.desvio || !conServicio.has(e.id) ? 0 : e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);
   return {
     porLinea, trenKmDia, operacion, canon, mantenimiento, estaciones,
     totalDia: operacion + canon + mantenimiento + estaciones,

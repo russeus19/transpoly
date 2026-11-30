@@ -368,11 +368,12 @@ console.log('OK edificios');
   // Nombre y color
   const re = editarLinea(r, L1.id, { nombre: 'Norte', color: '#123456' });
   assert.equal(re.lineas[0].nombre, 'Norte');
-  // Cerrar: venta de trenes; E1 sigue (la usa la otra línea), el resto se desmantela
+  // Cerrar: venta de trenes; la infraestructura se queda, pero las estaciones sin servicio no cuestan
   const c = cerrarLinea(r, L1.id);
   assert.equal(c.venta, L1.trenes * ECONOMIA.tren * ECONOMIA.ventaTrenFactor);
-  assert.deepEqual(c.red.estaciones.map((e) => e.nombre).sort(), ['E1', 'N']);
-  assert.equal(c.red.vias.length, 1);
+  assert.equal(c.red.estaciones.length, r.estaciones.length);
+  assert.equal(c.red.vias.length, r.vias.length);
+  assert.equal(costesRed(c.red).estaciones, 2 * ECONOMIA.costeEstacionDia, 'solo E1 y N tienen servicio');
   // Nueva línea tras cerrar: no repite nombre ni color
   const { linea: ln } = construirLinea(c.red, { tipoVia: 'superficie', puntos: [{ pos: P(5), nombre: 'X' }, { pos: P(6), nombre: 'Y' }] });
   assert.ok(ln.nombre !== c.red.lineas[0].nombre && ln.color !== c.red.lineas[0].color);
@@ -538,7 +539,7 @@ console.log('OK edificios');
   // Cerrar la línea nueva: el desvío sigue (lo usa la vieja) y no rompe nada
   const { cerrarLinea } = await import('../src/sim/red.js');
   const c = cerrarLinea(r2, linea.id);
-  assert.equal(c.red.vias.length, 3);
+  assert.equal(c.red.vias.length, 4);
   infoLinea(c.red, c.red.lineas[0]);
   console.log('OK desvíos');
 }
@@ -684,4 +685,56 @@ console.log('OK edificios');
     assert.ok(!O.crucesObra(r2, obra4, O.geomObra(r2, obra4).coords)[0].aNivel, 'el ramal va en túnel: no es cruce a nivel');
   } finally { R.fijarRedReal(null); }
   console.log('OK vía real como red propia');
+}
+
+// Fase 4: estaciones sobre la vía y líneas que solo eligen paradas
+{
+  const R = await import('../src/sim/red.js');
+  const O = await import('../src/sim/obras.js');
+  const { construirGrafoFerro } = await import('../src/sim/ferro.js');
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  const P = (x, y = 0) => [-3.7 + x * 0.01, 40.42 + y * 0.01];
+  const ways = [
+    { nodes: Array.from({ length: 11 }, (_, i) => 700 + i), coords: Array.from({ length: 11 }, (_, i) => P(i)) },
+    { nodes: [710, 711], coords: [P(10), P(12)], nivel: 1 },
+  ];
+  const g = construirGrafoFerro({ ways, estaciones: [{ id: 'n9', nombre: 'Real', pos: P(2, 0.02) }] });
+  R.fijarRedReal(g);
+  try {
+    let r = R.redVacia();
+    // Estación real: se adopta enganchada a la vía
+    let res = O.adoptarEstacionReal(r, g.estaciones[0]);
+    r = res.red; const real = res.id;
+    assert.ok(r.estaciones[0].osm && Math.abs(r.estaciones[0].pos[1] - 40.42) < 1e-9);
+    assert.equal(O.adoptarEstacionReal(r, g.estaciones[0]).id, real, 'no se duplica');
+    // Estación nueva sobre la vía real, y otra en el tramo en túnel (subterránea por fuerza)
+    const s1 = O.sitioEstacion(r, P(6, 0.001), 40);
+    assert.ok(s1.osm && !s1.tunel);
+    assert.equal(O.costeEstacion(s1), ECONOMIA.estacion);
+    res = O.construirEstacion(r, s1, 'Seis'); r = res.red; const seis = res.id;
+    const s2 = O.sitioEstacion(r, P(11), 40);
+    assert.ok(s2.tunel); assert.equal(O.costeEstacion(s2), ECONOMIA.estacionSubterranea);
+    res = O.construirEstacion(r, s2, 'Once'); r = res.red; const once = res.id;
+    assert.ok(r.estaciones.find((e) => e.id === once).subterranea);
+    assert.equal(O.sitioEstacion(r, P(6), 40).error, 'Ahí ya hay una estación');
+    assert.equal(O.sitioEstacion(r, P(6, 3), 40), null, 'fuera de la vía no');
+    // Línea que solo elige paradas: Real → Seis → Once, por la vía real
+    const lin = { id: 90, nombre: 'C-1', color: '#f00', paradas: [real, seis, once], trenes: 3 };
+    r = { ...r, lineas: [lin] };
+    const inf = infoLinea(r, lin);
+    assert.ok(!inf.sinRuta && inf.tramos.length === 2);
+    assert.ok(Math.abs(inf.kmTotal - distKm(P(2), P(11))) < 0.01);
+    // Estación en una vía tuya: la parte y queda en medio
+    const obra = { tipo: 'superficie', puntos: [{ pos: P(4, 0.0005), eng: O.engancheEn(r, P(4, 0.0005), 40) }, { pos: P(4, -3) }] };
+    let ob = O.construirObra(r, obra, O.geomObra(r, obra)); r = ob.red;
+    const s3 = O.sitioEstacion(r, P(4.05, -1.5), 300);
+    assert.ok(s3 && s3.via != null, `sitio en vía tuya ${JSON.stringify(s3)}`);
+    res = O.construirEstacion(r, s3, 'Ramal'); r = res.red;
+    const ramal = r.estaciones.find((e) => e.id === res.id);
+    assert.ok(!ramal.desvio && ramal.nombre === 'Ramal');
+    assert.equal(r.vias.length, 2, 'la vía del ramal queda partida en dos');
+    const lin2 = { id: 91, nombre: 'C-2', color: '#0f0', paradas: [seis, res.id], trenes: 2 };
+    assert.ok(!infoLinea({ ...r, lineas: [lin, lin2] }, lin2).sinRuta, 'Seis → Ramal por la vía real y el ramal');
+  } finally { R.fijarRedReal(null); }
+  console.log('OK estaciones y líneas por paradas');
 }

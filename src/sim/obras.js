@@ -178,3 +178,72 @@ export function demolerVia(red, viaId) {
   for (const l of red.lineas) for (const id of l.paradas) usados.add(id);
   return { ...red, vias, estaciones: red.estaciones.filter((e) => !e.desvio || usados.has(e.id)) };
 }
+
+// ---------- Estaciones ----------
+// Sitio para una estación nueva: sobre un nodo sin parada, una vía tuya o la vía real.
+// Si la vía va en túnel en ese punto, la estación será subterránea por fuerza.
+export function sitioEstacion(red, pos, tolM) {
+  let mejor = null;
+  for (const e of red.estaciones) {
+    const d = distKm(e.pos, pos) * 1000;
+    if (d <= tolM && (!mejor || d < mejor.d)) mejor = { d, e };
+  }
+  if (mejor && !mejor.e.desvio) return { error: 'Ahí ya hay una estación' };
+  if (mejor) {
+    const vs = red.vias.filter((v) => v.a === mejor.e.id || v.b === mejor.e.id);
+    return { nodo: mejor.e.id, pos: mejor.e.pos, tunel: vs.length > 0 && vs.every((v) => v.tipo === 'tunel') };
+  }
+  const vc = viaCercana(red, pos, tolM);
+  if (vc) {
+    const v = vc.via;
+    const estMap = mapaEstaciones(red);
+    const pr = proyectar(geomVia(v, v.a, estMap), vc.P);
+    const niv = nivelesVia(v, v.a);
+    return { via: v.id, pos: vc.P, tunel: v.tipo === 'tunel' || (niv ? niv[pr.j] === 1 : false) };
+  }
+  const g = redReal();
+  const pr = g && g.wayNodes ? puntoEnVia(g, pos, tolM) : null;
+  if (pr) {
+    const ns = g.wayNodes[pr.w];
+    return { osm: [ns[pr.j], ns[pr.j + 1]], pos: pr.P, tunel: g.niveles ? g.niveles[pr.w] === 1 : false };
+  }
+  return null;
+}
+
+export function costeEstacion(sitio) {
+  return sitio.subterranea || sitio.tunel ? ECONOMIA.estacionSubterranea : ECONOMIA.estacion;
+}
+
+// Construye la estación en el sitio. Devuelve { red, id }.
+export function construirEstacion(red, sitio, nombre) {
+  const sub = !!(sitio.subterranea || sitio.tunel);
+  const datos = { nombre, ...(sub ? { subterranea: true } : {}) };
+  const convertir = (r, id) => ({ ...r, estaciones: r.estaciones.map((e) => {
+    if (e.id !== id) return e;
+    const { desvio: _d, ...resto } = e;
+    return { ...resto, ...datos };
+  }) });
+  if (sitio.nodo != null) return { red: convertir(red, sitio.nodo), id: sitio.nodo };
+  if (sitio.via != null) {
+    const via = red.vias.find((v) => v.id === sitio.via);
+    const res = partirViaEn(red, via, sitio.pos);
+    return { red: convertir(res.r, res.id), id: res.id };
+  }
+  const id = red.sig;
+  const e = { id, pos: sitio.pos, ...datos, ...(sitio.osm ? { osm: sitio.osm } : {}) };
+  return { red: { ...red, sig: id + 1, estaciones: [...red.estaciones, e] }, id };
+}
+
+// Estación real (OSM): ya es tuya; al usarla por primera vez se añade a tu red,
+// enganchada a la vía real más próxima.
+export function adoptarEstacionReal(red, est) {
+  const ya = red.estaciones.find((e) => e.real === est.id);
+  if (ya) return { red, id: ya.id };
+  const g = redReal();
+  const pr = g && g.wayNodes ? puntoEnVia(g, est.pos, 300) : null;
+  const id = red.sig;
+  const e = { id, nombre: est.nombre, pos: pr ? pr.P : est.pos, real: est.id,
+    ...(pr ? { osm: [g.wayNodes[pr.w][pr.j], g.wayNodes[pr.w][pr.j + 1]] } : {}),
+    ...(est.sub ? { subterranea: true } : {}) };
+  return { red: { ...red, sig: id + 1, estaciones: [...red.estaciones, e] }, id };
+}

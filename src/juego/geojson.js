@@ -202,14 +202,15 @@ export function trenesGeo(trenes) {
 
 // Obra de vía en curso: trazado (rojo discontinuo, con los trozos que chocan con
 // edificios), puntos de control arrastrables, extremos enganchados y cruces a nivel.
-export function obraGeo(red, obra, g, edif, cruces, viaSel) {
+export function obraGeo(red, obra, g, edif, cruces, viaSel, estPend) {
   const est = mapaEstaciones(red);
   const traza = [];
   if (viaSel != null) {
     const v = red.vias.find((x) => x.id === viaSel);
     if (v) traza.push(lineaF(geomVia(v, v.a, est), { estado: 'choque', existente: false }));
   }
-  if (!obra) return { traza: FC(traza), pasos: vacio, puntos: vacio, captacion: vacio };
+  const pend = estPend ? [punto(estPend.pos, { nombre: estPend.nombre, nueva: true, choque: !!(estPend.edificios > 0 && !estPend.subterranea) })] : [];
+  if (!obra) return { traza: FC(traza), pasos: vacio, puntos: FC(pend), captacion: estPend ? FC([poligono(circuloPoligono(estPend.pos, DEMANDA.radioAndandoKm))]) : vacio };
   const estado = obra.tipo === 'tunel' ? 'tunel' : 'nueva';
   if (g.coords.length > 1) traza.push(lineaF(g.coords, { estado, existente: false }));
   if (edif && edif.trozos && obra.tipo !== 'tunel') for (const c of edif.trozos) traza.push(lineaF(c, { estado: 'choque', existente: false }));
@@ -227,4 +228,18 @@ export function obraGeo(red, obra, g, edif, cruces, viaSel) {
   }
   for (const c of cruces || []) if (c.aNivel && obra.tipo === 'superficie') puntos.push(punto(c.pos, { nombre: 'Cruce', choque: true, nueva: true }));
   return { traza: FC(traza), pasos: FC(pasos), puntos: FC(puntos), captacion: vacio };
+}
+
+// Borrador de línea: recorrido por la red (rojo continuo, túneles con opacidad),
+// paradas y su captación.
+export function lineaGeo(red, paradas, info) {
+  const est = mapaEstaciones(red);
+  const traza = info && info.piezas ? trozosPorTunel(info.piezas).map((t) => lineaF(t.coords, { existente: true, estado: 'existente', tunel: t.tunel })) : [];
+  const pts = paradas.map((id) => est.get(id)).filter(Boolean);
+  return {
+    traza: FC(traza),
+    pasos: vacio,
+    puntos: FC(pts.map((e) => punto(e.pos, { nombre: e.nombre, nueva: false }))),
+    captacion: FC(pts.map((e) => poligono(circuloPoligono(e.pos, DEMANDA.radioAndandoKm)))),
+  };
 }

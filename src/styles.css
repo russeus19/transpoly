@@ -140,3 +140,4 @@ button{font:inherit;color:inherit}
 .tramos summary{cursor:pointer;font-weight:600;padding:4px 0}
 .tramos>div{display:flex;flex-direction:column;padding:5px 0;border-top:1px solid #0001}
 .tramos>div span{opacity:.75}
+.chk{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}
