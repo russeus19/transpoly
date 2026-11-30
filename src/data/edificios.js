@@ -37,9 +37,27 @@ export function contarEdificiosPunto(p) {
   return contar(clave, `(way["building"](${alrededor});relation["building"](${alrededor}););`);
 }
 
-async function contar(clave, filtro) {
-  if (cache.has(clave)) return cache.get(clave);
-  const n = contarRespuesta(await consultarOverpass(`[out:json][timeout:25];${filtro}out count;`, { timeoutMs: 30000 }));
-  cache.set(clave, n);
-  return n;
+// Los servidores públicos limitan las consultas simultáneas por usuario: se hacen
+// de una en una (cola) y se reintenta una vez si falla.
+let cola = Promise.resolve();
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function contar(clave, filtro) {
+  if (cache.has(clave)) return Promise.resolve(cache.get(clave));
+  const tarea = cola.then(async () => {
+    if (cache.has(clave)) return cache.get(clave);
+    const consulta = `[out:json][timeout:25];${filtro}out count;`;
+    let json;
+    try {
+      json = await consultarOverpass(consulta, { timeoutMs: 25000 });
+    } catch {
+      await espera(2000);
+      json = await consultarOverpass(consulta, { timeoutMs: 25000 });
+    }
+    const n = contarRespuesta(json);
+    cache.set(clave, n);
+    return n;
+  });
+  cola = tarea.catch(() => {});
+  return tarea;
 }
