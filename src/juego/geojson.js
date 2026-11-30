@@ -1,5 +1,5 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
-import { mapaEstaciones, mapaVias, geomVia, viaKey } from '../sim/red.js';
+import { mapaEstaciones, mapaVias, geomVia, viaKey, encadenar } from '../sim/red.js';
 import { circuloPoligono, suavizarTrazado, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { RADIO_CURVA_M } from '../sim/ferro.js';
 import { DEMANDA } from '../config/economia.js';
@@ -64,21 +64,20 @@ export function seleccionGeo(prep, i, n = 5) {
 }
 
 function trazadoLinea(l, est, vias) {
-  const cs = [];
+  const geoms = [];
   for (let i = 1; i < l.estaciones.length; i++) {
     const a = l.estaciones[i - 1], b = l.estaciones[i];
     const v = vias.get(viaKey(a, b));
-    const g = v ? geomVia(v, a, est) : [est.get(a).pos, est.get(b).pos];
-    cs.push(...(cs.length ? g.slice(1) : g));
+    geoms.push(v ? geomVia(v, a, est) : [est.get(a).pos, est.get(b).pos]);
   }
-  return cs;
+  return encadenar(geoms).path;
 }
 
 export function redGeo(red) {
   const est = mapaEstaciones(red);
   const vias = mapaVias(red);
   return {
-    vias: FC(red.vias.map((v) => linea(v.geom || [est.get(v.a).pos, est.get(v.b).pos], { tipo: v.tipo }))),
+    vias: FC(red.vias.map((v) => linea(geomVia(v, v.a, est), { tipo: v.tipo }))),
     lineas: FC(red.lineas.map((l) => linea(trazadoLinea(l, est, vias), { id: l.id, color: l.color, nombre: l.nombre }))),
     estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.nombre, sub: !!e.subterranea }))),
   };

@@ -29,10 +29,27 @@ export function mapaVias(red) {
   return m;
 }
 
-// Geometría de una vía en el sentido a → b.
+// Geometría de una vía en el sentido a → b. Las vías existentes de partidas
+// antiguas guardaban los puntos de las estaciones en los extremos (fuera de la
+// vía): se quitan para que el tren no se salga.
 export function geomVia(via, a, estMap) {
-  const g = via.geom || [estMap.get(via.a).pos, estMap.get(via.b).pos];
+  let g = via.geom || [estMap.get(via.a).pos, estMap.get(via.b).pos];
+  if (via.tipo === 'existente' && !via.sobreVia && g.length > 3) g = g.slice(1, -1);
   return via.a === a ? g : [...g].reverse();
+}
+
+// Encadena geometrías de tramos sin repetir el punto de unión. Devuelve el
+// recorrido y el índice del último punto de cada tramo.
+export function encadenar(geoms) {
+  const path = [];
+  const fin = [];
+  for (const g of geoms) {
+    const ult = path[path.length - 1];
+    const ini = ult && g[0] && Math.abs(ult[0] - g[0][0]) < 1e-9 && Math.abs(ult[1] - g[0][1]) < 1e-9 ? 1 : 0;
+    for (let k = ini; k < g.length; k++) path.push(g[k]);
+    fin.push(path.length - 1);
+  }
+  return { path, fin };
 }
 
 function posPunto(p, estMap) {
@@ -135,6 +152,7 @@ export function construirLinea(red, borrador) {
       tipo: tipoTramo(t, borrador),
       km: t.km, geom: t.geom,
       ...(t.existente && t.minMarcha != null ? { minMarcha: t.minMarcha } : {}),
+      ...(t.sobreVia ? { sobreVia: true } : {}),
     });
   }
   const n = red.lineas.length;

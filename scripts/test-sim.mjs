@@ -290,3 +290,42 @@ console.log('OK edificios');
   }
   console.log('OK modelo del tren');
 }
+
+// ---- Trenes sobre la vía: sin salirse ni ir hacia atrás (estaciones OSM fuera de la vía) ----
+{
+  const { construirGrafoFerro: cg, calcularTramo: ct } = await import('../src/sim/ferro.js');
+  const { trenesGeo } = await import('../src/juego/geojson.js');
+  const recta = (id0, a, b, n) => { const nodes = [], coords = []; for (let i = 0; i <= n; i++) { nodes.push(id0 + i); coords.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]); } return { nodes, coords, vmax: 100 }; };
+  // Vía doble: ida y vuelta separadas 5 m, sin conexión entre ellas
+  const v1 = recta(1, [-3.80, 40.45], [-3.62, 40.45], 1000);
+  const v2 = recta(5000, [-3.80, 40.45005], [-3.62, 40.45005], 1000);
+  const gx = cg({ ways: [v1, v2], estaciones: [] });
+  // Estaciones OSM a 30-40 m de la vía, a un lado y a otro
+  const E = [[-3.78, 40.4503], [-3.74, 40.44972], [-3.70, 40.45035], [-3.66, 40.44968]];
+  const puntos = E.map((pos, i) => ({ pos, nombre: `E${i}`, real: `n${i}` }));
+  const tramos = E.slice(1).map((b, i) => ct(gx, E[i], b));
+  assert.ok(tramos.every((t) => t.existente));
+  const rx = construirLinea(redVacia(), { tipoVia: 'superficie', puntos, tramos }).red;
+  const infos = rx.lineas.map((l) => infoLinea(rx, l));
+  const sobreVia = (p) => nodoCercano(gx, p, 0.012);
+  let anterior = null, sentidoAnt = null, retrocesos = 0;
+  for (let m = 6 * 60; m < 6 * 60 + 120; m += 0.05) {
+    const [t] = posicionesTrenes(rx, infos, m).filter((x) => x.lineaId === rx.lineas[0].id);
+    assert.ok(sobreVia(t.pos), `cabeza fuera de la vía en ${m}`);
+    if (anterior != null && t.sentido === sentidoAnt) {
+      const avance = t.sentido === 0 ? t.s - anterior : anterior - t.s;
+      if (avance < -1e-6) retrocesos++;
+    }
+    anterior = t.s; sentidoAnt = t.sentido;
+    for (const f of trenesGeo([t]).trenes3d.features) {
+      const r = f.geometry.coordinates[0];
+      assert.ok(sobreVia([(r[0][0] + r[2][0]) / 2, (r[0][1] + r[2][1]) / 2]), 'coche fuera de la vía');
+    }
+  }
+  assert.equal(retrocesos, 0, 'el tren no debe retroceder');
+  // Partidas antiguas: la vía guardaba los puntos de las estaciones en los extremos
+  const vieja = { ...rx, vias: rx.vias.map((v) => { const { sobreVia: _s, ...resto } = v; return { ...resto, geom: [rx.estaciones.find((e) => e.id === v.a).pos, ...v.geom, rx.estaciones.find((e) => e.id === v.b).pos] }; }) };
+  const iv = vieja.lineas.map((l) => infoLinea(vieja, l));
+  for (let m = 6 * 60; m < 7 * 60; m += 0.5) for (const t of posicionesTrenes(vieja, iv, m)) assert.ok(sobreVia(t.pos), 'partida antigua: fuera de la vía');
+  console.log('OK trenes sobre la vía');
+}

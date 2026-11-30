@@ -200,13 +200,13 @@ export function calcularTramo(g, a, b) {
   if (g) {
     const r = rutaEntrePuntos(g, a, b, limite);
     if (r && r.km <= limite) {
-      const geom = [a, ...r.geom, b];
-      let km = 0;
-      for (let i = 1; i < geom.length; i++) km += distKm(geom[i - 1], geom[i]);
-      // Los accesos desde la estación hasta la vía, a la velocidad sin dato
-      const extra = Math.max(0, km - r.kmVia);
+      // El trazado va solo por la vía: el tren para en el punto de la vía más
+      // cercano a la estación (el punto OSM de la estación suele quedar a un lado).
+      const geom = r.geom.length > 1 ? r.geom : [r.geom[0], r.geom[0]];
+      const km = r.km;
+      const extra = Math.max(0, km - r.kmVia); // accesos desde la estación hasta la vía
       const minMarcha = r.minMarcha + (extra / OPERACION.velViaSinDatoKmh) * 60;
-      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel };
+      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel, sobreVia: true };
     }
   }
   return { geom: [a, b], km: recta, existente: false };

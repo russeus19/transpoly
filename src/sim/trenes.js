@@ -1,21 +1,19 @@
 // Posición de los trenes de cada línea en un instante (minuto del día).
 import { acumulado, puntoYRumbo } from './geo.js';
 import { OPERACION } from '../config/economia.js';
+import { encadenar } from './red.js';
 
 // Recorrido completo de una línea (todos sus tramos encadenados) y su horario de ida.
 const cacheRecorrido = new WeakMap();
 function recorrido(info) {
   let r = cacheRecorrido.get(info);
   if (r) return r;
-  const path = [];
-  const inicioTramo = [];
-  info.tramos.forEach((t, i) => {
-    const g = info.geoms ? info.geoms[i] : [info.coords[i], info.coords[i + 1]];
-    if (!path.length) path.push(...g); else path.push(...g.slice(1));
-    inicioTramo.push(path.length - g.length);
-  });
+  const geoms = info.tramos.map((t, i) => (info.geoms ? info.geoms[i] : [info.coords[i], info.coords[i + 1]]));
+  const { path, fin } = encadenar(geoms);
   const cum = acumulado(path);
-  const sEst = [...inicioTramo.map((i) => cum[i]), cum[cum.length - 1]];
+  // Cada parada, al final de su tramo; el empalme con el tramo siguiente se
+  // recorre dentro de ese tramo, sin saltos.
+  const sEst = [0, ...fin.map((i) => cum[i])];
   // Horario de ida: marcha y parada en cada tramo, en km recorridos
   const tabla = [];
   let t = 0;
