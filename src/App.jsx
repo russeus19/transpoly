@@ -114,7 +114,7 @@ export default function App() {
     if (geoRed && modo === 'juego') Object.assign(c, geoRed, geoBorr);
     return c;
   }, [capaDemanda, geoSel, geoRed, geoBorr, modo, geoFerro, ferroEst]);
-  const minDia = S ? Math.floor((S.tMin % 1440) * 4) / 4 : 0;
+  const minDia = S ? S.tMin % 1440 : 0; // continuo: el movimiento de los trenes es suave
   const trenes = useMemo(() => trenesGeo(red && modo === 'juego' ? posicionesTrenes(red, infos, minDia) : []), [red, infos, minDia, modo]);
 
   const prevision = useMemo(() => {

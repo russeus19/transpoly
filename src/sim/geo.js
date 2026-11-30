@@ -105,3 +105,34 @@ export function suavizarTrazado(puntos, radioM = 500) {
   out.push(P[P.length - 1]);
   return { coords: out.map(aLL), radioMinM };
 }
+
+// Recorrido acumulado de una polilínea (km en cada vértice).
+export function acumulado(coords) {
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + distKm(coords[i - 1], coords[i]));
+  return cum;
+}
+
+// Punto y rumbo (radianes, 0 = este, sentido antihorario en el plano local) a s km del inicio.
+export function puntoYRumbo(coords, cum, s) {
+  const total = cum[cum.length - 1];
+  const x = Math.max(0, Math.min(total, s));
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= x) lo = m; else hi = m; }
+  const a = coords[lo], b = coords[hi] || a;
+  const seg = cum[hi] - cum[lo];
+  const f = seg > 0 ? (x - cum[lo]) / seg : 0;
+  const p = lerp(a, b, f);
+  const kmLon = 111.32 * Math.cos(p[1] * Math.PI / 180);
+  const ang = Math.atan2((b[1] - a[1]) * 110.574, (b[0] - a[0]) * kmLon);
+  return { p, ang };
+}
+
+// Rectángulo de largo×ancho (m) centrado en p y orientado según ang.
+export function rectangulo(p, ang, largoM, anchoM) {
+  const kmLon = 111.32 * Math.cos(p[1] * Math.PI / 180);
+  const ux = Math.cos(ang), uy = Math.sin(ang);
+  const hl = largoM / 2000, ha = anchoM / 2000; // km
+  const esq = [[hl, ha], [-hl, ha], [-hl, -ha], [hl, -ha], [hl, ha]];
+  return esq.map(([l, w]) => [p[0] + (l * ux - w * uy) / kmLon, p[1] + (l * uy + w * ux) / 110.574]);
+}

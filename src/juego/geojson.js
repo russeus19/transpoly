@@ -1,6 +1,6 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
 import { mapaEstaciones, mapaVias, geomVia, viaKey } from '../sim/red.js';
-import { circuloPoligono, suavizarTrazado } from '../sim/geo.js';
+import { circuloPoligono, suavizarTrazado, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { RADIO_CURVA_M } from '../sim/ferro.js';
 import { DEMANDA } from '../config/economia.js';
 
@@ -117,6 +117,28 @@ export function ferroGeo(g) {
   };
 }
 
+// Tren de 3 coches a escala: 25 m × 3 m, 4,2 m de alto, con techo gris.
+export const COCHE = { largoM: 25, anchoM: 3, altoM: 4.2, holguraM: 1, coches: 3 };
+
 export function trenesGeo(trenes) {
-  return FC(trenes.map((t) => punto(t.pos, { color: t.color })));
+  const puntos = [];
+  const cuerpos = [];
+  for (const t of trenes) {
+    puntos.push(punto(t.pos, { color: t.color }));
+    const paso = (COCHE.largoM + COCHE.holguraM) / 1000;
+    const largoTren = COCHE.coches * paso;
+    // En las cabeceras el tren entero queda dentro de la línea (en el andén)
+    const cabeza = t.sentido === 0
+      ? Math.min(t.total, Math.max(largoTren, t.s))
+      : Math.max(0, Math.min(t.total - largoTren, t.s));
+    for (let k = 0; k < COCHE.coches; k++) {
+      // Los coches van detrás de la cabeza según el sentido de marcha
+      const atras = k * paso + COCHE.largoM / 2000;
+      const s = t.sentido === 0 ? cabeza - atras : cabeza + atras;
+      const { p, ang } = puntoYRumbo(t.path, t.cum, s);
+      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM, COCHE.anchoM), { color: t.color, base: 0.4, alto: COCHE.altoM }));
+      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM - 2, COCHE.anchoM - 0.8), { color: '#cfd3d8', base: COCHE.altoM, alto: COCHE.altoM + 0.35 }));
+    }
+  }
+  return { trenes: FC(puntos), trenes3d: FC(cuerpos) };
 }

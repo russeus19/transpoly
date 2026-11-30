@@ -1,34 +1,47 @@
 // Posición de los trenes de cada línea en un instante (minuto del día).
-import { puntoEnLinea } from './geo.js';
+import { acumulado, puntoYRumbo } from './geo.js';
 import { OPERACION } from '../config/economia.js';
 
-// Construye la tabla de tiempos de ida: [{t0, t1, a, b}] marcha y paradas.
-function horarioIda(info) {
+// Recorrido completo de una línea (todos sus tramos encadenados) y su horario de ida.
+const cacheRecorrido = new WeakMap();
+function recorrido(info) {
+  let r = cacheRecorrido.get(info);
+  if (r) return r;
+  const path = [];
+  const inicioTramo = [];
+  info.tramos.forEach((t, i) => {
+    const g = info.geoms ? info.geoms[i] : [info.coords[i], info.coords[i + 1]];
+    if (!path.length) path.push(...g); else path.push(...g.slice(1));
+    inicioTramo.push(path.length - g.length);
+  });
+  const cum = acumulado(path);
+  const sEst = [...inicioTramo.map((i) => cum[i]), cum[cum.length - 1]];
+  // Horario de ida: marcha y parada en cada tramo, en km recorridos
   const tabla = [];
   let t = 0;
-  for (let i = 0; i < info.tramos.length; i++) {
-    const geom = info.geoms ? info.geoms[i] : [info.coords[i], info.coords[i + 1]];
-    const b = geom[geom.length - 1];
-    tabla.push({ t0: t, t1: t + info.tramos[i].min, geom });
-    t += info.tramos[i].min;
-    tabla.push({ t0: t, t1: t + OPERACION.paradaMin, geom: [b] });
+  info.tramos.forEach((tr, i) => {
+    tabla.push({ t0: t, t1: t + tr.min, s0: sEst[i], s1: sEst[i + 1] });
+    t += tr.min;
+    tabla.push({ t0: t, t1: t + OPERACION.paradaMin, s0: sEst[i + 1], s1: sEst[i + 1] });
     t += OPERACION.paradaMin;
-  }
-  return { tabla, dur: t };
+  });
+  r = { path, cum, tabla, dur: t, total: cum[cum.length - 1] };
+  cacheRecorrido.set(info, r);
+  return r;
 }
 
-function posEnIda(h, t) {
-  for (const s of h.tabla) {
-    if (t <= s.t1) {
-      if (s.geom.length === 1) return s.geom[0];
-      const f = s.t1 > s.t0 ? (t - s.t0) / (s.t1 - s.t0) : 0;
-      return puntoEnLinea(s.geom, f);
+function sEnIda(r, t) {
+  for (const e of r.tabla) {
+    if (t <= e.t1) {
+      const f = e.t1 > e.t0 ? Math.max(0, Math.min(1, (t - e.t0) / (e.t1 - e.t0))) : 0;
+      return e.s0 + (e.s1 - e.s0) * f;
     }
   }
-  const last = h.tabla[h.tabla.length - 1];
-  return last ? last.geom[last.geom.length - 1] : null;
+  return r.total;
 }
 
+// Trenes en circulación: posición de cabeza (s, km desde el origen de la línea),
+// sentido (0 = hacia el final, 1 = de vuelta) y el recorrido para dibujar los coches.
 export function posicionesTrenes(red, infos, minDia) {
   const out = [];
   const h = Math.floor(minDia / 60);
@@ -36,18 +49,18 @@ export function posicionesTrenes(red, infos, minDia) {
   red.lineas.forEach((l, L) => {
     const info = infos[L];
     if (l.trenes <= 0 || info.coords.length < 2) return;
-    const hi = horarioIda(info);
+    const r = recorrido(info);
     const ret = OPERACION.retornoMin;
-    const ciclo = 2 * hi.dur + 2 * ret;
+    const ciclo = 2 * r.dur + 2 * ret;
     for (let k = 0; k < l.trenes; k++) {
       const fase = ((minDia + k * (ciclo / l.trenes)) % ciclo + ciclo) % ciclo;
-      let pos;
-      let sentido = 0;
-      if (fase < hi.dur) pos = posEnIda(hi, fase);
-      else if (fase < hi.dur + ret) pos = info.coords[info.coords.length - 1];
-      else if (fase < 2 * hi.dur + ret) { pos = posEnIda(hi, 2 * hi.dur + ret - fase); sentido = 1; }
-      else pos = info.coords[0];
-      if (pos) out.push({ lineaId: l.id, color: l.color, pos, sentido });
+      let s, sentido = 0;
+      if (fase < r.dur) s = sEnIda(r, fase);
+      else if (fase < r.dur + ret) { s = r.total; sentido = 1; }
+      else if (fase < 2 * r.dur + ret) { s = sEnIda(r, 2 * r.dur + ret - fase); sentido = 1; }
+      else s = 0;
+      const { p } = puntoYRumbo(r.path, r.cum, s);
+      out.push({ lineaId: l.id, color: l.color, pos: p, s, sentido, path: r.path, cum: r.cum, total: r.total });
     }
   });
   return out;

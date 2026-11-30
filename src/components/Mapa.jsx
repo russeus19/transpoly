@@ -6,7 +6,7 @@ import { vacio } from '../juego/geojson.js';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 const ROJO = '#e2001a';
 
-const FUENTES = ['zonas', 'zonaSel', 'destinos', 'destinosPts', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'pasos', 'estaciones', 'puntos', 'trenes'];
+const FUENTES = ['zonas', 'zonaSel', 'destinos', 'destinosPts', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'pasos', 'estaciones', 'puntos', 'trenes', 'trenes3d'];
 const MARRON = '#6b5d4f';
 // Comunidad de Madrid y alrededores (el resto del mundo, más adelante).
 export const LIMITES = [[-4.95, 39.6], [-2.7, 41.45]];
@@ -95,9 +95,25 @@ function prepararCapas(map) {
     id: 'ru-puntos', type: 'circle', source: 'ru-puntos',
     paint: { 'circle-radius': 7, 'circle-color': ['case', ['get', 'choque'], '#1d2430', ['get', 'nueva'], '#ffffff', ROJO], 'circle-stroke-color': ROJO, 'circle-stroke-width': 3 },
   });
+  // Trenes: punto con el mapa alejado; modelo a escala real al acercarse.
   map.addLayer({
-    id: 'ru-trenes', type: 'circle', source: 'ru-trenes',
-    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 4, 15, 8], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
+    id: 'ru-trenes', type: 'circle', source: 'ru-trenes', maxzoom: 14.5,
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 4, 14, 7],
+      'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2,
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 1, 14.5, 0],
+      'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 1, 14.5, 0],
+    },
+  });
+  map.addLayer({
+    id: 'ru-trenes-3d', type: 'fill-extrusion', source: 'ru-trenes3d', minzoom: 13.5,
+    paint: {
+      'fill-extrusion-color': ['get', 'color'],
+      'fill-extrusion-base': ['get', 'base'],
+      'fill-extrusion-height': ['get', 'alto'],
+      'fill-extrusion-opacity': 1,
+      'fill-extrusion-vertical-gradient': true,
+    },
   });
   const texto = (id, src, color) => map.addLayer({
     id, type: 'symbol', source: src,
@@ -186,8 +202,12 @@ export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, 
   }, [capas]);
 
   useEffect(() => {
-    ultimo.current.trenes = trenes;
-    if (listo.current) mapRef.current.getSource('ru-trenes')?.setData(trenes);
+    ultimo.current.trenes = trenes.trenes;
+    ultimo.current.trenes3d = trenes.trenes3d;
+    if (listo.current) {
+      mapRef.current.getSource('ru-trenes')?.setData(trenes.trenes);
+      mapRef.current.getSource('ru-trenes3d')?.setData(trenes.trenes3d);
+    }
   }, [trenes]);
 
   useEffect(() => {

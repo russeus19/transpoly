@@ -260,3 +260,33 @@ console.log('OK edificios');
   assert.ok(Math.abs(inf.tramos[0].min - (tl.minMarcha + 1)) < 1e-9);
   console.log(`OK velocidades (6,8 km: ${tl.minMarcha.toFixed(1)} min a 60 km/h, ${tr.minMarcha.toFixed(1)} min a 120 km/h)`);
 }
+
+// ---- Modelo del tren: 3 coches a escala sobre la vía ----
+{
+  const { trenesGeo, COCHE } = await import('../src/juego/geojson.js');
+  const { construirGrafoFerro: cg, calcularTramo: ct, nodoCercano: nc } = await import('../src/sim/ferro.js');
+  // Vía en curva (cuarto de círculo de ~1 km de radio)
+  const nodes = [], coords = [];
+  for (let i = 0; i <= 60; i++) { const a = (i / 60) * Math.PI / 2; nodes.push(i + 1); coords.push([-3.70 + Math.cos(a) * 0.0118, 40.40 + Math.sin(a) * 0.009]); }
+  const gc = cg({ ways: [{ nodes, coords, vmax: 80 }], estaciones: [] });
+  const A = coords[0], B = coords[60];
+  const t = ct(gc, A, B);
+  assert.equal(t.existente, true);
+  const r = construirLinea(redVacia(), { tipoVia: 'superficie', puntos: [{ pos: A, nombre: 'A' }, { pos: B, nombre: 'B' }], tramos: [t] }).red;
+  const infos = r.lineas.map((l) => infoLinea(r, l));
+  for (const minuto of [8 * 60 + 1.3, 8 * 60 + 2.7, 9 * 60 + 11.1]) {
+    const tr = posicionesTrenes(r, infos, minuto);
+    const g = trenesGeo(tr);
+    assert.equal(g.trenes.features.length, 2);
+    // Cada coche: cuerpo + techo; los coches que caben dentro de la línea
+    assert.equal(g.trenes3d.features.length, 12); // 2 trenes × 3 coches × (cuerpo + techo)
+    for (const f of g.trenes3d.features.filter((x) => x.properties.base < 1)) {
+      const ring = f.geometry.coordinates[0];
+      const largo = distKm(ring[0], ring[1]) * 1000, ancho = distKm(ring[1], ring[2]) * 1000;
+      assert.ok(Math.abs(largo - COCHE.largoM) < 0.5 && Math.abs(ancho - COCHE.anchoM) < 0.2, `coche ${largo}×${ancho}`);
+      const centro = [(ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2];
+      assert.ok(nc(gc, centro, 0.06), 'el coche está sobre la vía');
+    }
+  }
+  console.log('OK modelo del tren');
+}
