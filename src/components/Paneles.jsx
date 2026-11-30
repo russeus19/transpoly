@@ -37,6 +37,63 @@ function ListaTramos({ tramos, nombre }) {
   );
 }
 
+export function PanelVia({ S, obra, g, edif, cruces, modo, onModo, viaSel, usadaPor, onDemoler, onTipo, onDeshacer, onCerrar, onConstruir }) {
+  const n = obra.puntos.length;
+  const coste = g.km * ECONOMIA.via[obra.tipo].eurKm;
+  const aNivel = obra.tipo === 'superficie' ? cruces.filter((c) => c.aNivel).length : 0;
+  const choca = obra.tipo !== 'tunel' && edif && edif.n > 0;
+  const comprobando = obra.tipo !== 'tunel' && edif && edif.comprobando;
+  const falta = coste > S.dinero;
+  const ini = obra.puntos[0], fin = obra.puntos[n - 1];
+  const extremo = (p) => (!p ? '' : p.eng ? (p.eng.nodo != null ? `en ${S.red.estaciones.find((e) => e.id === p.eng.nodo)?.desvio ? 'un desvío' : S.red.estaciones.find((e) => e.id === p.eng.nodo)?.nombre}` : 'en plena vía (desvío nuevo)') : 'final de vía');
+  const viaInfo = viaSel != null ? S.red.vias.find((v) => v.id === viaSel) : null;
+  return (
+    <>
+      <Cabecera titulo="Vía" onCerrar={onCerrar} />
+      <div className="seg" role="group" aria-label="Herramienta">
+        <button className={modo === 'construir' ? 'on' : ''} onClick={() => onModo('construir')}>Construir<small>toca punto a punto</small></button>
+        <button className={modo === 'demoler' ? 'on' : ''} onClick={() => onModo('demoler')}>Demoler<small>toca una vía tuya</small></button>
+      </div>
+      {modo === 'demoler' ? (
+        <>
+          <p className="hint">{viaInfo ? `Vía de ${viaInfo.km.toFixed(1)} km (${ECONOMIA.via[viaInfo.tipo]?.nombre.toLowerCase() || viaInfo.tipo}).` : 'Toca una vía tuya para demolerla. Solo se puede si ninguna línea pasa por ella; no se recupera el dinero.'}</p>
+          {viaInfo && usadaPor.length > 0 && <p className="warn">No se puede: la usa{usadaPor.length > 1 ? 'n' : ''} {usadaPor.map((l) => l.nombre).join(', ')}.</p>}
+          {viaInfo && <div className="acts"><button className="btn pri" disabled={usadaPor.length > 0} onClick={onDemoler}>Demoler</button></div>}
+        </>
+      ) : (
+        <>
+          <p className="hint">{n === 0
+            ? 'Toca donde empieza la vía: en el campo, en una estación o sobre una vía tuya (ahí se hace el desvío). Luego toca punto a punto por dónde pasa.'
+            : 'Sigue tocando por dónde pasa. Arrastra los puntos para ajustarla; mantén pulsado uno para quitarlo. Acaba sobre una vía o estación para unirla.'}</p>
+          <div className="seg" role="group" aria-label="Tipo de vía">
+            {Object.entries(ECONOMIA.via).filter(([, v]) => !v.soloAuto).map(([k, v]) => (
+              <button key={k} className={obra.tipo === k ? 'on' : ''} onClick={() => onTipo(k)}>{v.nombre}<small>{eur(v.eurKm)}/km</small></button>
+            ))}
+          </div>
+          {n > 0 && (
+            <div className="rows">
+              <div><span>Empieza · acaba</span><span>{extremo(ini)} · {n > 1 ? extremo(fin) : '…'}</span></div>
+              <div><span>Longitud</span><span>{g.km.toFixed(2)} km</span></div>
+              {Number.isFinite(g.radioMinM) && <div><span>Curva más cerrada</span><span>radio {Math.round(g.radioMinM)} m</span></div>}
+              <div className="tot"><span>Coste</span><span className={falta ? 'neg' : ''}>{eur(coste)}</span></div>
+            </div>
+          )}
+          {comprobando && <p className="hint">Comprobando edificios…</p>}
+          {choca && <p className="warn">Atraviesa {edif.n} edificio{edif.n === 1 ? '' : 's'} (en rojo oscuro). Hazla en túnel o cambia el trazado.</p>}
+          {aNivel > 0 && <p className="warn">Cruza {aNivel} vía{aNivel === 1 ? '' : 's'} a nivel. Hazla en viaducto o túnel, o acábala sobre esa vía para unirlas.</p>}
+          {edif && edif.error && <p className="note">No se ha podido comprobar si hay edificios.</p>}
+          {falta && <p className="warn">No tienes dinero suficiente ({eur(S.dinero)}).</p>}
+          <div className="acts">
+            <button className="btn" onClick={onDeshacer} disabled={!n}>Deshacer</button>
+            <button className="btn" onClick={onCerrar}>Cerrar</button>
+            <button className="btn pri" onClick={onConstruir} disabled={n < 2 || falta || choca || comprobando || aNivel > 0}>Construir</button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
   const p = presupuestoBorrador(S.red, borrador);

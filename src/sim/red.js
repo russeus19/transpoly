@@ -266,7 +266,7 @@ export function estadoTramos(red, borrador) {
     const a = borrador.puntos[i], b = borrador.puntos[i + 1];
     if (!a || !b) return;
     if (a.id != null && b.id != null && vias.get(viaKey(a.id, b.id))) return; // ya construida
-    if (t.existente || t.reutiliza) return;
+    if (t.existente || t.reutiliza || t.porRed) return;
     if (t.comprobando) comprobando.push(i);
     else if (t.errorEdificios) sinComprobar.push(i);
     else if (t.edificios > 0 && tipoTramo(t, borrador) !== 'tunel') choques.push(i);
@@ -297,7 +297,7 @@ export function presupuestoBorrador(red, borrador) {
     }
     const t = tramoBorrador(borrador, i, estMap);
     km += t.km;
-    if (t.reutiliza) { kmCompartidos += t.km; sumarNivel(t.geom, t.niveles, t.km); continue; } // vía ya pagada
+    if (t.reutiliza || t.porRed) { kmCompartidos += t.km; sumarNivel(t.geom, t.niveles, t.km); continue; } // vía ya pagada
     const tipo = tipoTramo(t, borrador);
     if (tipo === 'tunel') kmTunel += t.km;
     else if (tipo === 'viaducto') kmViaducto += t.km;
@@ -347,7 +347,15 @@ export function construirLinea(red, borrador) {
     estaciones.push(e);
     return id;
   });
+  // Tramos que van por tu red (varias vías): la ruta pasa por sus nodos intermedios.
+  const rutaIds = [ids[0]];
   for (let i = 0; i + 1 < ids.length; i++) {
+    const t = borrador.tramos && borrador.tramos[i];
+    if (t && t.porRed) rutaIds.push(...t.porRed.slice(1, -1));
+    rutaIds.push(ids[i + 1]);
+  }
+  for (let i = 0; i + 1 < ids.length; i++) {
+    if (borrador.tramos && borrador.tramos[i] && borrador.tramos[i].porRed) continue;
     const k = viaKey(ids[i], ids[i + 1]);
     if (viasExist.has(k)) continue;
     viasExist.add(k);
@@ -365,7 +373,7 @@ export function construirLinea(red, borrador) {
   // Edición: la línea conserva id, nombre, color y trenes; cambia su recorrido.
   if (borrador.editando != null) {
     const previa = red.lineas.find((l) => l.id === borrador.editando);
-    const linea = { ...previa, ruta: ids, paradas: ids.filter((id) => !estaciones.find((e) => e.id === id)?.desvio) };
+    const linea = { ...previa, ruta: rutaIds, paradas: ids.filter((id) => !estaciones.find((e) => e.id === id)?.desvio) };
     const r2 = limpiarHuerfanos({ ...red, estaciones, vias, lineas: red.lineas.map((l) => (l.id === linea.id ? linea : l)), sig });
     return { red: r2, linea };
   }
@@ -378,7 +386,7 @@ export function construirLinea(red, borrador) {
     id: sig++,
     nombre: `C-${k}`,
     color,
-    ruta: ids,
+    ruta: rutaIds,
     paradas: ids.filter((id) => !estaciones.find((e) => e.id === id)?.desvio),
     trenes: OPERACION.trenesIniciales,
   };
@@ -558,3 +566,6 @@ export function costesRed(red) {
     totalDia: operacion + canon + mantenimiento + estaciones,
   };
 }
+
+// Parte una vía en un punto (nodo nuevo sin parada); las líneas que la recorrían pasan por él.
+export const partirViaEn = (r, via, pos) => partirVia(r, via, pos);

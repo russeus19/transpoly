@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Mapa from './components/Mapa.jsx';
-import { PanelLinea, PanelLineas, PanelDemanda, PanelFinanzas, PanelEstacion } from './components/Paneles.jsx';
+import { PanelVia, PanelLinea, PanelLineas, PanelDemanda, PanelFinanzas, PanelEstacion } from './components/Paneles.jsx';
 import { CIUDADES, ciudadPorId } from './config/cities.js';
 import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm, longitudKm } from './sim/geo.js';
-import { construirLinea, migrarRed, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
+import { construirLinea, migrarRed, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, caminoRed, encadenar, rutaLinea, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { edificiosEnTramo, edificiosEnTramoYa, edificiosEnEstacion } from './data/edificios.js';
 import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
 import { cargarCiudad } from './data/cargarCiudad.js';
-import { zonasGeo, seleccionGeo, redGeo, borradorGeo, trenesGeo, ferroGeo } from './juego/geojson.js';
+import { zonasGeo, seleccionGeo, redGeo, borradorGeo, trenesGeo, ferroGeo, obraGeo } from './juego/geojson.js';
+import { obraVacia, engancheEn, geomObra, crucesObra, costeObra, construirObra, viaEnUso, demolerVia } from './sim/obras.js';
 import { VELOCIDADES, ETIQUETAS_VEL, partidaNueva, guardar, leerGuardado, avanzar, eur, fechaTxt, horaTxt } from './juego/partida.js';
 
 const HERRAMIENTAS = [
   { id: 'explorar', t: 'Explorar', d: <><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" /><circle cx="12" cy="10" r="2.5" /></> },
+  { id: 'via', t: 'Vía', d: <><path d="M7 3 5 21M17 3l2 18" /><path d="M5.5 8h13M5 14h14" /></> },
   { id: 'linea', t: 'Nueva línea', d: <><circle cx="5" cy="18" r="2.5" /><circle cx="19" cy="6" r="2.5" /><path d="M7 16.5 17 7.5" /><path d="M12 3v4M10 5h4" /></> },
   { id: 'lineas', t: 'Líneas', d: <><rect x="5" y="3" width="14" height="14" rx="4" /><path d="M8 21l2-4M16 21l-2-4M5 11h14" /></> },
   { id: 'demanda', t: 'Demanda', d: <><path d="M3 18c4-9 14-9 18 0" /><path d="M7 18c2-4.5 8-4.5 10 0" /></> },
   { id: 'finanzas', t: 'Finanzas', d: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /> },
 ];
+
+// Margen para acertar con el dedo: unos 25 px en pantalla, al menos 30 m.
+function toleranciaM(map, pos) {
+  const mPorPx = (156543 * Math.cos((pos[1] * Math.PI) / 180)) / 2 ** map.getZoom();
+  return Math.max(30, 25 * mPorPx);
+}
 
 // Nombre de estación: calle o lugar más cercano del mapa; si no, la zona.
 function nombreDesdeMapa(map, punto) {
@@ -120,15 +128,23 @@ export default function App() {
   const geoSel = useMemo(() => (prep ? seleccionGeo(prep, zonaSel) : null), [prep, zonaSel]);
   const geoRed = useMemo(() => (red ? redGeo(red) : null), [red]);
   const geoBorr = useMemo(() => (red ? borradorGeo(red, borrador) : null), [red, borrador]);
+  // Obra de vía en curso
+  const [obra, setObra] = useState(null);
+  const [obraModo, setObraModo] = useState('construir');
+  const [viaSel, setViaSel] = useState(null);
+  const gObra = useMemo(() => (red && obra ? geomObra(red, obra) : { coords: [], km: 0, radioMinM: Infinity }), [red, obra]);
+  const crucesO = useMemo(() => (red && obra ? crucesObra(red, obra, gObra.coords) : []), [red, obra, gObra]);
+  const [edifObra, setEdifObra] = useState(null);
+  const geoObra = useMemo(() => (red && panel === 'via' ? obraGeo(red, obra, gObra, edifObra && edifObra.coords === gObra.coords ? edifObra : null, crucesO, viaSel) : null), [red, panel, obra, gObra, edifObra, crucesO, viaSel]);
   const geoFerro = useMemo(() => ferroGeo(ferro.g), [ferro.g]);
   const adoptadas = useMemo(() => new Set((red?.estaciones || []).filter((e) => e.real).map((e) => e.real)), [red]);
   const ferroEst = useMemo(() => ({ ...geoFerro.ferroEst, features: geoFerro.ferroEst.features.filter((f) => !adoptadas.has(f.properties.osm)) }), [geoFerro, adoptadas]);
   const capas = useMemo(() => {
     const c = { ferro: geoFerro.ferro, ferroEst };
     if (capaDemanda) { c.zonas = capaDemanda.geo; Object.assign(c, geoSel); }
-    if (geoRed && modo === 'juego') Object.assign(c, geoRed, geoBorr);
+    if (geoRed && modo === 'juego') Object.assign(c, geoRed, geoObra || geoBorr);
     return c;
-  }, [capaDemanda, geoSel, geoRed, geoBorr, modo, geoFerro, ferroEst]);
+  }, [capaDemanda, geoSel, geoRed, geoBorr, geoObra, modo, geoFerro, ferroEst]);
   const minDia = S ? S.tMin % 1440 : 0; // continuo: el movimiento de los trenes es suave
   const trenes = useMemo(() => trenesGeo(red && modo === 'juego' ? posicionesTrenes(red, infos, minDia) : []), [red, infos, minDia, modo]);
 
@@ -154,6 +170,7 @@ export default function App() {
     if (p !== 'demanda') setZonaSel(null);
     if (p !== 'linea') setBorrador(null);
     if (p !== 'estacion') setEstacionSel(null);
+    if (p !== 'via') { setObra(null); setViaSel(null); }
   };
   const empezarLinea = (desde = null) => {
     setBorrador({ tipoVia: 'superficie', modo: 'estacion', puntos: desde != null ? [{ id: desde }] : [], tramos: [], pendientes: [] });
@@ -163,6 +180,7 @@ export default function App() {
   const herramienta = (id) => {
     if (id === 'explorar') abrir(null);
     else if (id === 'linea') { if (panel !== 'linea') empezarLinea(); }
+    else if (id === 'via') { if (panel !== 'via') { abrir('via'); setObra(obraVacia()); setObraModo('construir'); } }
     else abrir(panel === id ? null : id);
   };
 
@@ -177,6 +195,17 @@ export default function App() {
     if (panel === 'demanda') {
       const z = map.queryRenderedFeatures(e.point, { layers: ['ru-zonas'] });
       return setZonaSel(z.length ? z[0].properties.i : null);
+    }
+    // Herramienta Vía: cada toque es un punto de control; los extremos se enganchan a la red.
+    if (panel === 'via') {
+      const pos = [e.lngLat.lng, e.lngLat.lat];
+      const tol = toleranciaM(map, pos);
+      if (obraModo === 'demoler') {
+        const vc = viaCercana(S.red, pos, tol);
+        return setViaSel(vc ? vc.via.id : null);
+      }
+      const eng = engancheEn(S.red, pos, tol);
+      return setObra((o) => ({ ...(o || obraVacia()), puntos: [...(o ? o.puntos : []), eng ? { pos: eng.pos, eng } : { pos }] }));
     }
     const enEst = map.queryRenderedFeatures(caja, { layers: ['ru-estaciones'] });
     const estId = enEst.length ? enEst[0].properties.id : null;
@@ -231,7 +260,7 @@ export default function App() {
     }
     if (estId != null) { setEstacionSel(estId); setPanel('estacion'); setBorrador(null); }
     else if (panel === 'estacion') abrir(null);
-  }, [modo, S, panel, borrador, prep, aviso, ferro.g]);
+  }, [modo, S, panel, borrador, prep, aviso, ferro.g, obraModo]);
 
   // Tramo entre dos puntos del borrador: la vía ya construida, la vía real o vía nueva.
   const tramoEntre = (prev, p, pasos = []) => {
@@ -239,6 +268,22 @@ export default function App() {
     const posDe = (q) => (q.id != null ? est.get(q.id).pos : q.pos);
     const via = prev.id != null && p.id != null ? mapaVias(S.red).get(viaKey(prev.id, p.id)) : null;
     if (via) return { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente', minMarcha: via.minMarcha };
+    // Entre dos puntos de tu red unidos por tus vías: la línea va por ellas.
+    if (prev.id != null && p.id != null) {
+      const c = caminoRed(S.red, prev.id, p.id);
+      if (c) {
+        const vias = mapaVias(S.red);
+        const geoms = [];
+        let km = 0, minMarcha = 0;
+        for (let k = 1; k < c.length; k++) {
+          const v = vias.get(viaKey(c[k - 1], c[k]));
+          geoms.push(geomVia(v, c[k - 1], est));
+          km += v.km;
+          minMarcha += v.minMarcha != null ? v.minMarcha : (v.km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
+        }
+        return { geom: encadenar(geoms).path, km, minMarcha, porRed: c, existente: false };
+      }
+    }
     // Hasta un desvío puesto sobre una vía tuya, desde uno de sus extremos: se reutiliza esa vía.
     if (p.desvio && p.enVia != null && prev.id != null) {
       const vc = viaCercana(S.red, p.pos, 3);
@@ -330,6 +375,24 @@ export default function App() {
   const onArrastre = (h, c, fase) => {
     const i = +h.i, k = +h.k;
     if (h.tipo === 'nada') return h;
+    if (h.obra) { // puntos de control de la obra de vía
+      if (fase === 'inicio') {
+        setArrastrando(true);
+        if (h.tipo === 'nuevo') { setObra((o) => { const p = [...o.puntos]; p.splice(k + 1, 0, { pos: c }); return { ...o, puntos: p }; }); return { tipo: 'paso', obra: true, k: k + 1 }; }
+        return h;
+      }
+      if (fase === 'mover') return setObra((o) => { const p = [...o.puntos]; p[k] = { pos: c }; return { ...o, puntos: p }; });
+      setArrastrando(false);
+      // Al soltar un extremo, se vuelve a enganchar si cae sobre la red.
+      setObra((o) => {
+        if (k !== 0 && k !== o.puntos.length - 1) return o;
+        const eng = engancheEn(S.red, o.puntos[k].pos, 30);
+        if (!eng) return o;
+        const p = [...o.puntos]; p[k] = { pos: eng.pos, eng };
+        return { ...o, puntos: p };
+      });
+      return;
+    }
     if (fase === 'inicio') {
       if (h.tipo === 'salida') {
         const r = borrador && salirDeVia(borrador, i, h.J, c);
@@ -349,10 +412,45 @@ export default function App() {
     setArrastrando(false);
   };
   const onLargo = (h) => {
+    if (h.obra && h.tipo === 'paso') return setObra((o) => ({ ...o, puntos: o.puntos.filter((_, j) => j !== +h.k) }));
     if (h.tipo !== 'paso') return;
     const i = +h.i, k = +h.k;
     setBorrador((b) => conPasos(b, i, (p) => p.filter((_, j) => j !== k)));
   };
+  // Edificios bajo la obra (instantáneo si el mapa de la zona ya está descargado).
+  useEffect(() => {
+    if (arrastrando || !obra || gObra.coords.length < 2 || obra.tipo === 'tunel') { if (!obra || gObra.coords.length < 2) setEdifObra(null); return; }
+    const coords = gObra.coords;
+    const ya = edificiosEnTramoYa(coords);
+    if (ya) return setEdifObra({ coords, ...ya });
+    setEdifObra({ coords, comprobando: true });
+    edificiosEnTramo(coords)
+      .then((r) => setEdifObra((x) => (x && x.coords === coords ? { coords, ...r } : x)))
+      .catch(() => setEdifObra((x) => (x && x.coords === coords ? { coords, error: true } : x)));
+  }, [gObra, arrastrando, obra?.tipo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const construirVia = () => {
+    if (!obra || obra.puntos.length < 2) return;
+    const coste = costeObra(obra, gObra.km);
+    if (coste > S.dinero) return aviso('No hay dinero suficiente');
+    const res = construirObra(S.red, obra, gObra);
+    if (res.error) return aviso(res.error);
+    const nuevo = { ...S, red: res.red, dinero: S.dinero - coste };
+    setS(nuevo); guardar(nuevo);
+    aviso(`Vía construida: ${gObra.km.toFixed(1)} km, ${eur(coste)}`);
+    // Se sigue tendiendo vía desde el final de la que se acaba de construir.
+    const fin = res.red.estaciones.find((x) => x.id === res.b);
+    setObra({ ...obraVacia(obra.tipo), puntos: [{ pos: fin.pos, eng: { nodo: fin.id, pos: fin.pos } }] });
+  };
+  const demolerSel = () => {
+    const rutas = S.red.lineas.map((l) => rutaLinea(S.red, l));
+    if (viaEnUso(S.red, viaSel, rutas).length) return;
+    const nuevo = { ...S, red: demolerVia(S.red, viaSel) };
+    setS(nuevo); guardar(nuevo);
+    setViaSel(null);
+    aviso('Vía demolida');
+  };
+
   // Al soltar un tirador, se comprueba si el tramo curvado atraviesa edificios.
   useEffect(() => {
     if (arrastrando || !borrador || !borrador.tramos) return;
@@ -457,10 +555,17 @@ export default function App() {
   });
 
   const guardada = modo === 'inicio' ? leerGuardado(ciudadId) : null;
-  const toolActiva = panel === 'linea' || panel === 'lineas' || panel === 'demanda' || panel === 'finanzas' ? panel : 'explorar';
+  const toolActiva = panel === 'via' || panel === 'linea' || panel === 'lineas' || panel === 'demanda' || panel === 'finanzas' ? panel : 'explorar';
 
   let contenidoPanel = null;
   if (modo === 'juego' && S && asig) {
+    if (panel === 'via' && obra) {
+      const usadaPor = viaSel != null ? viaEnUso(S.red, viaSel, S.red.lineas.map((l) => rutaLinea(S.red, l))) : [];
+      contenidoPanel = <PanelVia S={S} obra={obra} g={gObra} edif={edifObra && edifObra.coords === gObra.coords ? edifObra : null} cruces={crucesO}
+        modo={obraModo} onModo={(m) => { setObraModo(m); setViaSel(null); }} viaSel={viaSel} usadaPor={usadaPor} onDemoler={demolerSel}
+        onTipo={(t) => setObra({ ...obra, tipo: t })} onDeshacer={() => setObra({ ...obra, puntos: obra.puntos.slice(0, -1) })}
+        onCerrar={() => abrir(null)} onConstruir={construirVia} />;
+    }
     if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onQuitar={quitarPunto} onInvertir={invertir} onCerrar={() => abrir(borrador.editando != null ? 'lineas' : null)} onConstruir={construir} />;
     if (panel === 'lineas') contenidoPanel = <PanelLineas S={S} asig={asig} costes={costes} infos={infos} onTrenes={trenesLinea} onNueva={() => empezarLinea()} onTrazado={editarTrazado} onCambiar={cambiarLinea} onCerrarLinea={cerrar} onCerrar={() => abrir(null)} />;
     if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} metrica={metrica} onMetrica={setMetrica} leyenda={capaDemanda.leyenda} zonaSel={zonaSel} onCerrarZona={() => setZonaSel(null)} onCerrar={() => abrir(null)} />;

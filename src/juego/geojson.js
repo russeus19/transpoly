@@ -111,7 +111,7 @@ export function redGeo(red) {
 export function tramoCurvable(red, borrador, i) {
   const t = borrador.tramos && borrador.tramos[i];
   const a = borrador.puntos[i], b = borrador.puntos[i + 1];
-  if (!t || !a || !b || t.existente || t.reutiliza) return false;
+  if (!t || !a || !b || t.existente || t.reutiliza || t.porRed) return false;
   return !(a.id != null && b.id != null && mapaVias(red).get(viaKey(a.id, b.id)));
 }
 
@@ -144,7 +144,7 @@ export function borradorGeo(red, borrador) {
     // Tramos por vía que ya existe (real o tuya): se pueden agarrar para salirse de ella.
     const a = borrador.puntos[i], b = borrador.puntos[i + 1];
     const yaTuya = a.id != null && b.id != null && !!mapaVias(red).get(viaKey(a.id, b.id));
-    const salida = !!t && !t.reutiliza && (t.existente || yaTuya);
+    const salida = !!t && !t.reutiliza && !t.porRed && (t.existente || yaTuya);
     const linea = (cs, props) => lineaF(cs, { ...props, i, salida });
     const estado = !t ? 'nueva' : t.existente ? 'existente' : t.tunel || borrador.tipoVia === 'tunel' ? 'tunel' : t.edificios > 0 ? 'choque' : 'nueva';
     if (estado === 'choque' && t.choques && t.choques.length) {
@@ -198,4 +198,33 @@ export function trenesGeo(trenes) {
     }
   }
   return { trenes: FC(puntos), trenes3d: FC(cuerpos) };
+}
+
+// Obra de vía en curso: trazado (rojo discontinuo, con los trozos que chocan con
+// edificios), puntos de control arrastrables, extremos enganchados y cruces a nivel.
+export function obraGeo(red, obra, g, edif, cruces, viaSel) {
+  const est = mapaEstaciones(red);
+  const traza = [];
+  if (viaSel != null) {
+    const v = red.vias.find((x) => x.id === viaSel);
+    if (v) traza.push(lineaF(geomVia(v, v.a, est), { estado: 'choque', existente: false }));
+  }
+  if (!obra) return { traza: FC(traza), pasos: vacio, puntos: vacio, captacion: vacio };
+  const estado = obra.tipo === 'tunel' ? 'tunel' : 'nueva';
+  if (g.coords.length > 1) traza.push(lineaF(g.coords, { estado, existente: false }));
+  if (edif && edif.trozos && obra.tipo !== 'tunel') for (const c of edif.trozos) traza.push(lineaF(c, { estado: 'choque', existente: false }));
+  const pasos = [];
+  const pts = obra.puntos;
+  pts.forEach((p, k) => pasos.push(punto(p.pos, { tipo: 'paso', obra: true, k })));
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k].pos, b = pts[k + 1].pos;
+    pasos.push(punto([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], { tipo: 'nuevo', obra: true, k }));
+  }
+  const puntos = [];
+  for (const k of [0, pts.length - 1]) {
+    const p = pts[k];
+    if (p && p.eng) puntos.push(punto(p.pos, { nombre: '', nueva: false, desvio: true }));
+  }
+  for (const c of cruces || []) if (c.aNivel && obra.tipo === 'superficie') puntos.push(punto(c.pos, { nombre: 'Cruce', choque: true, nueva: true }));
+  return { traza: FC(traza), pasos: FC(pasos), puntos: FC(puntos), captacion: vacio };
 }

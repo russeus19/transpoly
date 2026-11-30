@@ -583,3 +583,49 @@ console.log('OK edificios');
   assert.equal(posicionesTrenes(r3, r3.lineas.map((l) => infoLinea(r3, l)), 8 * 60).filter((t) => t.lineaId === 21).length, 0);
   console.log('OK modelo v2 (paradas y ruta por la red)');
 }
+
+// Fase 2: obras de vía
+{
+  const O = await import('../src/sim/obras.js');
+  const { rutaLinea } = await import('../src/sim/red.js');
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  const P = (x, y = 0) => [-3.7 + x * 0.01, 40.42 + y * 0.01];
+  let r = redVacia();
+  ({ red: r } = construirLinea(r, { tipoVia: 'superficie', puntos: [{ pos: P(0), nombre: 'A' }, { pos: P(4), nombre: 'B' }] }));
+  const [A, B] = r.estaciones.map((e) => e.id);
+  // Vía libre que sale en plena vía A–B (enganche en vía) y acaba en el campo
+  const e1 = O.engancheEn(r, [P(2)[0], P(2)[1] + 0.0002], 40);
+  assert.ok(e1 && e1.via != null, 'engancha en plena vía');
+  const obra = { tipo: 'superficie', puntos: [{ pos: e1.pos, eng: e1 }, { pos: P(3, 2) }, { pos: P(5, 3) }] };
+  const g = O.geomObra(r, obra);
+  assert.ok(g.coords.length > 5 && g.km > 3);
+  // Sale tangente: el primer segmento va en la dirección de la vía (este-oeste)
+  const d0 = [g.coords[1][0] - g.coords[0][0], g.coords[1][1] - g.coords[0][1]];
+  assert.ok(Math.abs(d0[1] / d0[0]) < 0.05, 'sale tangente a la vía');
+  assert.ok(Math.abs(O.costeObra(obra, g.km) - g.km * ECONOMIA.via.superficie.eurKm) < 1);
+  assert.equal(O.crucesObra(r, obra, g.coords).length, 0, 'su propio enganche no es un cruce');
+  const res = O.construirObra(r, obra, g);
+  assert.ok(!res.error);
+  r = res.red;
+  assert.equal(r.vias.length, 3, 'A–D, D–B y la nueva');
+  assert.ok(r.estaciones.find((e) => e.id === res.a).desvio && r.estaciones.find((e) => e.id === res.b).desvio);
+  assert.deepEqual(rutaLinea(r, r.lineas[0]).length, 3, 'la línea A–B pasa por el desvío');
+  // Otra obra que cruza A–B sin engancharse: cruce a nivel
+  const obra2 = { tipo: 'superficie', puntos: [{ pos: P(1, -1) }, { pos: P(1, 1) }] };
+  const c2 = O.crucesObra(r, obra2, O.geomObra(r, obra2).coords);
+  assert.equal(c2.length, 1); assert.ok(c2[0].aNivel);
+  // Línea por la vía nueva: de A al final de la vía
+  const lin = { id: 99, nombre: 'X', color: '#000', paradas: [A, res.b], trenes: 2 };
+  const r4 = { ...r, lineas: [...r.lineas, lin] };
+  assert.deepEqual(rutaLinea(r4, lin), [A, res.a, res.b]);
+  // Demoler: no si una línea la usa; sí si no
+  const rutas = r4.lineas.map((l) => rutaLinea(r4, l));
+  assert.equal(O.viaEnUso(r4, res.via.id, rutas).length, 1);
+  const r5 = O.demolerVia(r, res.via.id);
+  assert.equal(r5.vias.length, 2);
+  assert.ok(!r5.estaciones.some((e) => e.id === res.b), 'el final de vía suelto desaparece');
+  // Enganche a una estación
+  const e2 = O.engancheEn(r, [P(4)[0] + 0.0001, P(4)[1]], 40);
+  assert.equal(e2.nodo, B);
+  console.log('OK obras de vía');
+}
