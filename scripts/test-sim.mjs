@@ -418,3 +418,25 @@ console.log('OK edificios');
   assert.equal(c.estaciones, ECONOMIA.costeEstacionDia + ECONOMIA.costeEstacionSubDia);
   console.log('OK túneles y viaductos');
 }
+
+// Velocidades por tramo
+{
+  const { tramosBorrador } = await import('../src/sim/red.js');
+  const { convertirOverpass } = await import('../src/data/ferrocarril.js');
+  const { construirGrafoFerro, calcularTramo, velocidadesGeom } = await import('../src/sim/ferro.js');
+  const pt = (i) => ({ lon: -3.70 + i * 0.002, lat: 40.40 });
+  const way = (id, i0, i1, tags) => ({ type: 'way', id, nodes: Array.from({ length: i1 - i0 + 1 }, (_, k) => 7000 + i0 + k), geometry: Array.from({ length: i1 - i0 + 1 }, (_, k) => pt(i0 + k)), tags: { railway: 'rail', ...tags } });
+  const g = construirGrafoFerro(convertirOverpass({ elements: [way(1, 0, 10, { maxspeed: '80' }), way(2, 10, 20, { maxspeed: '160' })] }));
+  const A = [pt(0).lon, 40.4], B = [pt(20).lon, 40.4], C = [pt(20).lon, 40.43];
+  const t = calcularTramo(g, A, B);
+  assert.deepEqual(t.vVia, [80, 160]);
+  const b = { tipoVia: 'superficie', puntos: [{ pos: A, nombre: 'A' }, { pos: B, nombre: 'B' }, { pos: C, nombre: 'C' }], tramos: [t, { geom: [B, C], km: distKm(B, C), existente: false }] };
+  const d = tramosBorrador(redVacia(), b);
+  assert.deepEqual(d.map((x) => [x.existente, x.vVia]), [[true, [80, 160]], [false, null]]);
+  const { red: r } = construirLinea(redVacia(), b);
+  const inf = infoLinea(r, r.lineas[0]);
+  assert.deepEqual(inf.tramos[0].vVia, [80, 160]);
+  assert.ok(Math.abs(inf.tramos[0].min - d[0].min) < 1e-9);
+  assert.deepEqual(velocidadesGeom(g, r.vias[0].geom), [80, 160], 'partidas antiguas');
+  console.log('OK velocidades por tramo');
+}

@@ -186,6 +186,7 @@ export function construirLinea(red, borrador) {
       ...(t.existente && t.minMarcha != null ? { minMarcha: t.minMarcha } : {}),
       ...(t.sobreVia ? { sobreVia: true } : {}),
       ...(t.existente && t.niveles ? { niveles: t.niveles } : {}),
+      ...(t.existente && t.vVia ? { vVia: t.vVia } : {}),
     });
   }
   // Edición: la línea conserva id, nombre, color y trenes; cambia su recorrido.
@@ -237,7 +238,7 @@ export function borradorDeLinea(red, linea, tipoVia = 'superficie') {
     const a = linea.estaciones[i - 1], b = linea.estaciones[i];
     const v = vias.get(viaKey(a, b));
     tramos.push(v
-      ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha, niveles: nivelesVia(v, a) }
+      ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha, niveles: nivelesVia(v, a), vVia: v.vVia }
       : { geom: [estMap.get(a).pos, estMap.get(b).pos], km: distKm(estMap.get(a).pos, estMap.get(b).pos), existente: false });
   }
   return { tipoVia, modo: 'estacion', puntos: linea.estaciones.map((id) => ({ id })), tramos, pendientes: [], editando: linea.id };
@@ -278,6 +279,20 @@ export function cambiarTrenes(red, lineaId, delta) {
   };
 }
 
+// Detalle por tramos de un borrador: km, velocidad máxima de la vía y minutos.
+export function tramosBorrador(red, borrador) {
+  const estMap = mapaEstaciones(red);
+  const vias = mapaVias(red);
+  const out = [];
+  for (let i = 0; i + 1 < borrador.puntos.length; i++) {
+    const a = borrador.puntos[i], b = borrador.puntos[i + 1];
+    const via = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
+    const t = via ? { km: via.km, minMarcha: via.minMarcha, existente: via.tipo === 'existente', vVia: via.vVia } : tramoBorrador(borrador, i, estMap);
+    out.push({ i, km: t.km, min: minutosTramo(t.km, t.minMarcha), existente: !!t.existente, vVia: t.vVia || null });
+  }
+  return out;
+}
+
 // Tiempo de un tramo entre dos paradas (min), sin la parada.
 export function minutosTramo(km, minMarcha = null) {
   const marcha = minMarcha != null ? minMarcha : (km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
@@ -312,7 +327,7 @@ export function infoLinea(red, linea) {
     const geom = via ? geomVia(via, a, estMap) : [estMap.get(a).pos, estMap.get(b).pos];
     const km = via ? via.km : longitudKm(geom);
     const min = minutosTramo(km, via ? via.minMarcha : null);
-    tramos.push({ km, min });
+    tramos.push({ a, b, km, min, existente: !!via && via.tipo === 'existente', vVia: via ? via.vVia : null });
     geoms.push(geom);
     kmTotal += km;
     if (via && via.tipo === 'existente') kmExistente += km;

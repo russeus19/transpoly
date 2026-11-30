@@ -136,3 +136,7 @@ button{font:inherit;color:inherit}
 .colores button.on{border-color:currentColor;box-shadow:0 0 0 2px #fff inset}
 .btn.danger{background:#c0271b;color:#fff}
 .editar .acts{flex-wrap:wrap;margin-top:4px}
+.tramos{margin-top:10px;font-size:13px}
+.tramos summary{cursor:pointer;font-weight:600;padding:4px 0}
+.tramos>div{display:flex;flex-direction:column;padding:5px 0;border-top:1px solid #0001}
+.tramos>div span{opacity:.75}

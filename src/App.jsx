@@ -6,7 +6,7 @@ import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm } from './sim/geo.js';
 import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { contarEdificios, contarEdificiosPunto } from './data/edificios.js';
-import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
+import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
@@ -68,15 +68,16 @@ export default function App() {
   // Partidas anteriores a los túneles: se completa el nivel de las vías existentes
   // con la red real, y se marcan las estaciones reales subterráneas.
   useEffect(() => {
-    if (!S || !ferro.g || S.red.nivelesOk) return;
+    if (!S || !ferro.g || S.red.datosViaOk) return;
     const subReal = new Set(ferro.g.estaciones.filter((e) => e.sub).map((e) => e.id));
     const vias = S.red.vias.map((v) => {
-      if (v.tipo !== 'existente' || v.niveles || !v.geom) return v;
-      const n = nivelesGeom(ferro.g, v.geom);
-      return n ? { ...v, niveles: n } : v;
+      if (v.tipo !== 'existente' || !v.geom) return v;
+      const n = v.niveles || nivelesGeom(ferro.g, v.geom);
+      const vv = v.vVia || velocidadesGeom(ferro.g, v.geom);
+      return { ...v, ...(n ? { niveles: n } : {}), ...(vv ? { vVia: vv } : {}) };
     });
     const estaciones = S.red.estaciones.map((e) => (e.real && subReal.has(e.real) && !e.subterranea ? { ...e, subterranea: true } : e));
-    setS((s) => ({ ...s, red: { ...s.red, vias, estaciones, nivelesOk: true } }));
+    setS((s) => ({ ...s, red: { ...s.red, vias, estaciones, nivelesOk: true, datosViaOk: true } }));
   }, [S, ferro.g]);
 
   const prep = useMemo(() => (datos ? prepararCiudad(datos) : null), [datos]);

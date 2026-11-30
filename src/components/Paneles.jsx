@@ -1,6 +1,6 @@
 import { ECONOMIA, OPERACION, DEMANDA } from '../config/economia.js';
 import { useState } from 'react';
-import { mapaEstaciones, presupuestoBorrador, minutosBorrador, COLORES_LINEA } from '../sim/red.js';
+import { mapaEstaciones, presupuestoBorrador, minutosBorrador, tramosBorrador, COLORES_LINEA } from '../sim/red.js';
 import { eur, num, signo, fechaTxt } from '../juego/partida.js';
 import { METRICAS } from '../juego/geojson.js';
 
@@ -11,6 +11,31 @@ function Cabecera({ titulo, onCerrar }) {
 }
 const Stat = ({ t, v, cls = '' }) => <div className="stat"><small>{t}</small><b className={`num ${cls}`}>{v}</b></div>;
 const tono = (v) => (v >= 0 ? 'pos' : 'neg');
+
+// Velocidad máxima de la vía de un tramo y a qué va el tren.
+function velTxt(t) {
+  if (!t.existente) return `vía nueva ${OPERACION.velMaxKmh} km/h`;
+  if (!t.vVia) return `sin dato (se suponen ${OPERACION.velViaSinDatoKmh} km/h)`;
+  const [a, b] = t.vVia.map(Math.round);
+  const rango = a === b ? `${a}` : `${a}–${b}`;
+  return `vía ${rango} km/h${b > OPERACION.velTrenKmh ? ` · tren ${OPERACION.velTrenKmh}` : ''}`;
+}
+
+function ListaTramos({ tramos, nombre }) {
+  if (!tramos.length) return null;
+  return (
+    <details className="tramos">
+      <summary>Tramos y velocidades</summary>
+      {tramos.map((t, k) => (
+        <div key={k}>
+          <b>{nombre(k)} → {nombre(k + 1)}</b>
+          <span>{t.km.toFixed(1)} km · {velTxt(t)} · {Math.round(t.min)} min</span>
+        </div>
+      ))}
+      <p className="note">Velocidad máxima según OpenStreetMap; el tiempo incluye acelerar y frenar.</p>
+    </details>
+  );
+}
 
 export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
@@ -58,6 +83,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
         <div className="tot"><span>Total</span><span className={falta ? 'neg' : ''}>{eur(p.total)}</span></div>
       </div>
+      <ListaTramos tramos={tramosBorrador(S.red, borrador)} nombre={(k) => nombrePunto(borrador.puntos[k])} />
       {prevision && (
         <>
           <div className="grid">
@@ -138,6 +164,7 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTraza
               <Stat t="Ingresos/día" v={eur(r.ingresos)} />
               <Stat t="Operación/día" v={eur(c)} />
             </div>
+            <ListaTramos tramos={inf.tramos} nombre={(k) => est.get(l.estaciones[k]).nombre} />
             <small className="hint">Ocupación en hora punta: {Math.round(r.ocupacionMax * 100)} %</small>
             <div className="meter"><i style={{ width: `${Math.min(1, r.ocupacionMax) * 100}%`, background: occColor }} /></div>
             {r.perdidos > 300 && <p className="warn">{num(r.perdidos)} viajeros/día no caben en los trenes.</p>}

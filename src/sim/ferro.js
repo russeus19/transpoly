@@ -66,6 +66,19 @@ export function nivelesGeom(g, geom) {
   return alguno ? niveles : null;
 }
 
+// Velocidad máxima de la vía (OSM) a lo largo de una geometría: [mín, máx] o null.
+export function velocidadesGeom(g, geom) {
+  if (!g || geom.length < 2) return null;
+  nivelesGeom(g, geom.slice(0, 2)); // crea el índice por coordenadas
+  let vMin = Infinity, vMax = 0;
+  for (let i = 1; i < geom.length; i++) {
+    const a = g.porC.get(`${geom[i - 1][0]},${geom[i - 1][1]}`), b = g.porC.get(`${geom[i][0]},${geom[i][1]}`);
+    const e = a && b && a.adj.find((x) => x.to === b.id);
+    if (e && e.v) { vMin = Math.min(vMin, e.v); vMax = Math.max(vMax, e.v); }
+  }
+  return vMax ? [vMin, vMax] : null;
+}
+
 export function nodoCercano(g, pos, maxKm) {
   const cx = Math.floor(pos[0] / CELDA), cy = Math.floor(pos[1] / CELDA);
   const r = Math.ceil(maxKm / 0.8) + 1;
@@ -199,12 +212,13 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
   // limitada por la del tren.
   const geom = [];
   const niveles = [];
-  let min = 0, kmSinVel = 0, kmVia = 0;
+  let min = 0, kmSinVel = 0, kmVia = 0, vMin = Infinity, vMax = 0;
   for (let u = fin; u != null; u = prev.get(u)?.u) {
     geom.push(g.nodos.get(u).c);
     const p = prev.get(u);
     if (p) {
       niveles.push(p.e.n || 0);
+      if (p.e.v) { vMin = Math.min(vMin, p.e.v); vMax = Math.max(vMax, p.e.v); }
       const v = Math.min(OPERACION.velTrenKmh, p.e.v || OPERACION.velViaSinDatoKmh);
       if (!p.e.v) kmSinVel += p.e.km;
       kmVia += p.e.km;
@@ -213,7 +227,7 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
   }
   geom.reverse();
   niveles.reverse();
-  return { geom, niveles, km: kmVia + distKm(a, geom[0]) + distKm(b, geom[geom.length - 1]), kmVia, minMarcha: min, kmSinVel };
+  return { geom, niveles, km: kmVia + distKm(a, geom[0]) + distKm(b, geom[geom.length - 1]), kmVia, minMarcha: min, kmSinVel, vVia: vMax ? [vMin, vMax] : null };
 }
 
 export const RADIO_CURVA_M = 500; // radio objetivo de las curvas de vía nueva
@@ -239,7 +253,7 @@ export function calcularTramo(g, a, b) {
       const km = r.km;
       const extra = Math.max(0, km - r.kmVia); // accesos desde la estación hasta la vía
       const minMarcha = r.minMarcha + (extra / OPERACION.velViaSinDatoKmh) * 60;
-      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel, sobreVia: true, ...(niveles ? { niveles } : {}) };
+      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel, vVia: r.vVia, sobreVia: true, ...(niveles ? { niveles } : {}) };
     }
   }
   return { geom: [a, b], km: recta, existente: false };
