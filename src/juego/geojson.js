@@ -1,5 +1,5 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
-import { mapaEstaciones, mapaVias, geomVia, viaKey, encadenar } from '../sim/red.js';
+import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia } from '../sim/red.js';
 import { circuloPoligono, suavizarTrazado, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { RADIO_CURVA_M } from '../sim/ferro.js';
 import { DEMANDA } from '../config/economia.js';
@@ -63,22 +63,44 @@ export function seleccionGeo(prep, i, n = 5) {
   };
 }
 
-function trazadoLinea(l, est, vias) {
-  const geoms = [];
+// Parte un recorrido (tramos con su nivel por segmento) en trozos en túnel y fuera de él.
+export function trozosPorTunel(tramos) {
+  const trozos = [];
+  let act = null;
+  for (const { geom, niveles } of tramos) {
+    for (let i = 1; i < geom.length; i++) {
+      const tunel = !!niveles && niveles[i - 1] === 1;
+      if (!act || act.tunel !== tunel) {
+        act = { tunel, coords: [geom[i - 1]] };
+        trozos.push(act);
+      } else {
+        const u = act.coords[act.coords.length - 1];
+        if (u[0] !== geom[i - 1][0] || u[1] !== geom[i - 1][1]) act.coords.push(geom[i - 1]);
+      }
+      act.coords.push(geom[i]);
+    }
+  }
+  return trozos;
+}
+
+function tramosLinea(l, est, vias) {
+  const tramos = [];
   for (let i = 1; i < l.estaciones.length; i++) {
     const a = l.estaciones[i - 1], b = l.estaciones[i];
     const v = vias.get(viaKey(a, b));
-    geoms.push(v ? geomVia(v, a, est) : [est.get(a).pos, est.get(b).pos]);
+    tramos.push(v ? { geom: geomVia(v, a, est), niveles: nivelesVia(v, a) } : { geom: [est.get(a).pos, est.get(b).pos] });
   }
-  return encadenar(geoms).path;
+  return tramos;
 }
 
 export function redGeo(red) {
   const est = mapaEstaciones(red);
   const vias = mapaVias(red);
   return {
-    vias: FC(red.vias.map((v) => linea(geomVia(v, v.a, est), { tipo: v.tipo }))),
-    lineas: FC(red.lineas.map((l) => linea(trazadoLinea(l, est, vias), { id: l.id, color: l.color, nombre: l.nombre }))),
+    vias: FC(red.vias.flatMap((v) => trozosPorTunel([{ geom: geomVia(v, v.a, est), niveles: nivelesVia(v, v.a) }])
+      .map((t) => linea(t.coords, { tipo: v.tipo, tunel: t.tunel })))),
+    lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(tramosLinea(l, est, vias))
+      .map((t) => linea(t.coords, { id: l.id, color: l.color, nombre: l.nombre, tunel: t.tunel })))),
     estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.nombre, sub: !!e.subterranea }))),
   };
 }
@@ -92,7 +114,9 @@ export function borradorGeo(red, borrador) {
   for (let i = 0; i + 1 < pts.length; i++) {
     const t = borrador.tramos && borrador.tramos[i];
     const estado = !t ? 'nueva' : t.existente ? 'existente' : t.tunel || borrador.tipoVia === 'tunel' ? 'tunel' : t.edificios > 0 ? 'choque' : 'nueva';
-    tramos.push(linea(t ? t.geom : [pts[i], pts[i + 1]], { existente: estado === 'existente', estado }));
+    if (t && t.existente && t.niveles) {
+      for (const tr of trozosPorTunel([t])) tramos.push(linea(tr.coords, { existente: true, estado, tunel: tr.tunel }));
+    } else tramos.push(linea(t ? t.geom : [pts[i], pts[i + 1]], { existente: estado === 'existente', estado }));
   }
   // Puntos de paso: los ya asignados a tramos y los pendientes hasta la próxima estación.
   const pend = borrador.pendientes || [];
@@ -111,8 +135,8 @@ export function borradorGeo(red, borrador) {
 export function ferroGeo(g) {
   if (!g) return { ferro: vacio, ferroEst: vacio };
   return {
-    ferro: FC(g.tramos.map((cs) => linea(cs))),
-    ferroEst: FC(g.estaciones.map((e) => punto(e.pos, { osm: e.id, nombre: e.nombre }))),
+    ferro: FC(g.tramos.map((cs, j) => linea(cs, { tunel: g.niveles && g.niveles[j] === 1 }))),
+    ferroEst: FC(g.estaciones.map((e) => punto(e.pos, { osm: e.id, nombre: e.nombre, sub: !!e.sub }))),
   };
 }
 

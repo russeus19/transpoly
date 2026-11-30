@@ -9,7 +9,7 @@ way["railway"~"^(rail|narrow_gauge)$"]["service"!~"."](${BBOX});
 out geom;
 nwr["railway"~"^(station|halt)$"]["station"!~"^(subway|light_rail|monorail)$"]["subway"!="yes"](${BBOX});
 out center;`;
-const CLAVE = 'ferro-madrid-v3';
+const CLAVE = 'ferro-madrid-v4';
 const CADUCIDAD = 30 * 86400000;
 
 function idb() {
@@ -54,6 +54,21 @@ export function velocidadMaxima(tags) {
   return v;
 }
 
+// Nivel de una vía OSM: 1 túnel, 2 viaducto/puente, 0 superficie.
+const si = (v) => v != null && v !== 'no';
+export function nivelVia(tags) {
+  if (!tags) return 0;
+  if (si(tags.tunnel)) return 1;
+  if (si(tags.bridge)) return 2;
+  return 0;
+}
+// Estación subterránea según sus etiquetas (si no las tiene, se deduce de la vía).
+function estacionSubterranea(tags) {
+  if (tags.location === 'underground' || si(tags.tunnel)) return true;
+  const lv = parseFloat(String(tags.level || '').split(';')[0]);
+  return Number.isFinite(lv) && lv < 0;
+}
+
 // Respuesta de Overpass → formato compacto del juego.
 export function convertirOverpass(json) {
   const ways = [];
@@ -63,12 +78,13 @@ export function convertirOverpass(json) {
       const coords = el.geometry.map((p) => [+p.lon.toFixed(6), +p.lat.toFixed(6)]);
       // Sin ids de nodo, se enlaza por coordenadas (los extremos compartidos coinciden).
       const nodes = el.nodes && el.nodes.length === coords.length ? el.nodes : coords.map((c) => `${c[0]},${c[1]}`);
-      ways.push({ nodes, coords, vmax: velocidadMaxima(el.tags) });
+      const nivel = nivelVia(el.tags);
+      ways.push({ nodes, coords, vmax: velocidadMaxima(el.tags), ...(nivel ? { nivel } : {}) });
     } else if (el.tags && el.tags.railway && el.tags.name) {
       const c = el.type === 'node' ? el : el.center;
       if (!c) continue;
       if (estaciones.some((e) => e.nombre === el.tags.name && Math.abs(e.pos[0] - c.lon) < 0.003 && Math.abs(e.pos[1] - c.lat) < 0.003)) continue;
-      estaciones.push({ id: `${el.type[0]}${el.id}`, nombre: el.tags.name, pos: [+c.lon.toFixed(6), +c.lat.toFixed(6)] });
+      estaciones.push({ id: `${el.type[0]}${el.id}`, nombre: el.tags.name, pos: [+c.lon.toFixed(6), +c.lat.toFixed(6)], ...(estacionSubterranea(el.tags) ? { sub: true } : {}) });
     }
   }
   return { ways, estaciones };

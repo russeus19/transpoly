@@ -38,6 +38,25 @@ export function geomVia(via, a, estMap) {
   return via.a === a ? g : [...g].reverse();
 }
 
+// Nivel de cada segmento de una vía en el sentido a → b (0 superficie, 1 túnel,
+// 2 viaducto), o null si va toda en superficie.
+export function nivelesVia(via, a) {
+  let n = via.niveles || null;
+  if (!n && (via.tipo === 'tunel' || via.tipo === 'viaducto')) {
+    const largo = (via.geom ? via.geom.length : 2) - 1;
+    n = new Array(largo).fill(via.tipo === 'tunel' ? 1 : 2);
+  }
+  if (!n) return null;
+  return via.a === a ? n : [...n].reverse();
+}
+
+// km de una geometría por nivel: [superficie, túnel, viaducto].
+export function kmPorNivel(geom, niveles) {
+  const km = [0, 0, 0];
+  for (let i = 1; i < geom.length; i++) km[(niveles && niveles[i - 1]) || 0] += distKm(geom[i - 1], geom[i]);
+  return km;
+}
+
 // Encadena geometrías de tramos sin repetir el punto de unión. Devuelve el
 // recorrido y el índice del último punto de cada tramo.
 export function encadenar(geoms) {
@@ -101,14 +120,27 @@ export function presupuestoBorrador(red, borrador) {
   const estMap = mapaEstaciones(red);
   const vias = mapaVias(red);
   const puntos = borrador.puntos;
-  let km = 0, kmNuevos = 0, kmExistentes = 0, costeVias = 0;
+  let km = 0, kmNuevos = 0, kmExistentes = 0, costeVias = 0, kmTunel = 0, kmViaducto = 0;
+  const sumarNivel = (geom, niveles, total) => {
+    if (!niveles) return;
+    const k = kmPorNivel(geom, niveles);
+    const s = k[0] + k[1] + k[2] || 1;
+    kmTunel += (total * k[1]) / s; kmViaducto += (total * k[2]) / s;
+  };
   for (let i = 0; i + 1 < puntos.length; i++) {
     const a = puntos[i], b = puntos[i + 1];
     const yaConstruida = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
-    if (yaConstruida) { km += yaConstruida.km; continue; }
+    if (yaConstruida) {
+      km += yaConstruida.km;
+      sumarNivel(geomVia(yaConstruida, a.id, estMap), nivelesVia(yaConstruida, a.id), yaConstruida.km);
+      continue;
+    }
     const t = tramoBorrador(borrador, i, estMap);
     km += t.km;
     const tipo = tipoTramo(t, borrador);
+    if (tipo === 'tunel') kmTunel += t.km;
+    else if (tipo === 'viaducto') kmViaducto += t.km;
+    else if (tipo === 'existente') sumarNivel(t.geom, t.niveles, t.km);
     if (tipo === 'existente') kmExistentes += t.km;
     else kmNuevos += t.km;
     costeVias += costeVia(t.km, tipo);
@@ -120,7 +152,7 @@ export function presupuestoBorrador(red, borrador) {
     reales * ECONOMIA.estacionExistente;
   const costeTrenes = borrador.editando != null ? 0 : OPERACION.trenesIniciales * ECONOMIA.tren;
   return {
-    km, kmNuevos, kmExistentes, nuevas, reales, subterraneas,
+    km, kmNuevos, kmExistentes, kmTunel, kmViaducto, nuevas, reales, subterraneas,
     costeEst, costeVias, costeTrenes,
     total: costeEst + costeVias + costeTrenes,
   };
@@ -153,13 +185,14 @@ export function construirLinea(red, borrador) {
       km: t.km, geom: t.geom,
       ...(t.existente && t.minMarcha != null ? { minMarcha: t.minMarcha } : {}),
       ...(t.sobreVia ? { sobreVia: true } : {}),
+      ...(t.existente && t.niveles ? { niveles: t.niveles } : {}),
     });
   }
   // Edición: la línea conserva id, nombre, color y trenes; cambia su recorrido.
   if (borrador.editando != null) {
     const previa = red.lineas.find((l) => l.id === borrador.editando);
     const linea = { ...previa, estaciones: ids };
-    const r2 = limpiarHuerfanos({ estaciones, vias, lineas: red.lineas.map((l) => (l.id === linea.id ? linea : l)), sig });
+    const r2 = limpiarHuerfanos({ ...red, estaciones, vias, lineas: red.lineas.map((l) => (l.id === linea.id ? linea : l)), sig });
     return { red: r2, linea };
   }
   const nombres = new Set(red.lineas.map((l) => l.nombre));
@@ -174,7 +207,7 @@ export function construirLinea(red, borrador) {
     estaciones: ids,
     trenes: OPERACION.trenesIniciales,
   };
-  return { red: { estaciones, vias, lineas: [...red.lineas, linea], sig }, linea };
+  return { red: { ...red, estaciones, vias, lineas: [...red.lineas, linea], sig }, linea };
 }
 
 // Quita las estaciones y vías que ya no usa ninguna línea (se desmantelan sin
@@ -204,7 +237,7 @@ export function borradorDeLinea(red, linea, tipoVia = 'superficie') {
     const a = linea.estaciones[i - 1], b = linea.estaciones[i];
     const v = vias.get(viaKey(a, b));
     tramos.push(v
-      ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha }
+      ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha, niveles: nivelesVia(v, a) }
       : { geom: [estMap.get(a).pos, estMap.get(b).pos], km: distKm(estMap.get(a).pos, estMap.get(b).pos), existente: false });
   }
   return { tipoVia, modo: 'estacion', puntos: linea.estaciones.map((id) => ({ id })), tramos, pendientes: [], editando: linea.id };
@@ -311,7 +344,7 @@ export function costesRed(red) {
   const kmVia = red.vias.reduce((s, v) => s + v.km, 0);
   const operacion = trenKmDia * ECONOMIA.costeTrenKm;
   const mantenimiento = kmVia * ECONOMIA.mantenimientoViaKmDia;
-  const estaciones = red.estaciones.length * ECONOMIA.costeEstacionDia;
+  const estaciones = red.estaciones.reduce((s, e) => s + (e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);
   return {
     porLinea, trenKmDia, operacion, canon, mantenimiento, estaciones,
     totalDia: operacion + canon + mantenimiento + estaciones,

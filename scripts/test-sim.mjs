@@ -378,3 +378,43 @@ console.log('OK edificios');
   assert.ok(ln.nombre !== c.red.lineas[0].nombre && ln.color !== c.red.lineas[0].color);
   console.log('OK editar y cerrar líneas');
 }
+
+// Túneles y viaductos de la vía real
+{
+  const { convertirOverpass } = await import('../src/data/ferrocarril.js');
+  const { construirGrafoFerro, calcularTramo, nivelesGeom } = await import('../src/sim/ferro.js');
+  const { redGeo, ferroGeo } = await import('../src/juego/geojson.js');
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  const pt = (i) => ({ lon: -3.70 + i * 0.002, lat: 40.40 });
+  const way = (id, i0, i1, tags) => ({ type: 'way', id, nodes: Array.from({ length: i1 - i0 + 1 }, (_, k) => 5000 + i0 + k), geometry: Array.from({ length: i1 - i0 + 1 }, (_, k) => pt(i0 + k)), tags: { railway: 'rail', ...tags } });
+  const osm = convertirOverpass({ elements: [
+    way(1, 0, 10, {}), way(2, 10, 20, { tunnel: 'yes', layer: '-1' }), way(3, 20, 25, { bridge: 'yes' }), way(4, 25, 30, { tunnel: 'no' }),
+    { type: 'node', id: 1, ...pt(0), tags: { railway: 'station', name: 'Superficie' } },
+    { type: 'node', id: 2, ...pt(15), tags: { railway: 'station', name: 'Bajo tierra' } },
+    { type: 'node', id: 3, ...pt(30), tags: { railway: 'station', name: 'Nivel', level: '-2' } },
+  ] });
+  assert.deepEqual(osm.ways.map((w) => w.nivel || 0), [0, 1, 2, 0]);
+  const g = construirGrafoFerro(osm);
+  assert.deepEqual(g.estaciones.map((e) => !!e.sub), [false, true, true], 'estaciones subterráneas por la vía o por level');
+  const t = calcularTramo(g, [pt(0).lon, 40.40], [pt(30).lon, 40.40]);
+  assert.ok(t.existente && t.niveles && t.niveles.length === t.geom.length - 1);
+  let r = redVacia();
+  const b = { tipoVia: 'superficie', puntos: [{ pos: g.estaciones[0].pos, nombre: 'A', real: 'n1' }, { pos: g.estaciones[2].pos, nombre: 'C', real: 'n3', subterranea: true }], tramos: [t] };
+  const pr = presupuestoBorrador(r, b);
+  const kmSeg = distKm([pt(0).lon, 40.4], [pt(1).lon, 40.4]);
+  assert.ok(Math.abs(pr.kmTunel - 10 * kmSeg) < 0.01 && Math.abs(pr.kmViaducto - 5 * kmSeg) < 0.01, `túnel ${pr.kmTunel} viaducto ${pr.kmViaducto}`);
+  assert.equal(pr.costeEst, 2 * ECONOMIA.estacionExistente, 'adaptar una estación real subterránea no cuesta como una nueva');
+  ({ red: r } = construirLinea(r, b));
+  assert.ok(r.estaciones[1].subterranea);
+  const geo = redGeo(r).lineas.features;
+  assert.deepEqual(geo.map((f) => f.properties.tunel), [false, true, false]);
+  assert.equal(ferroGeo(g).ferro.features.filter((f) => f.properties.tunel).length, 1);
+  // El orden inverso también marca el túnel en su sitio
+  const t2 = calcularTramo(g, [pt(30).lon, 40.40], [pt(0).lon, 40.40]);
+  assert.deepEqual(t2.niveles, [...t.niveles].reverse());
+  // Partidas antiguas: el nivel se recupera de la red real
+  assert.deepEqual(nivelesGeom(g, r.vias[0].geom), r.vias[0].niveles);
+  const c = costesRed(r);
+  assert.equal(c.estaciones, ECONOMIA.costeEstacionDia + ECONOMIA.costeEstacionSubDia);
+  console.log('OK túneles y viaductos');
+}

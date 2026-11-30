@@ -17,8 +17,9 @@ export function construirGrafoFerro(datos) {
       if (a === b) continue;
       const km = distKm(a.c, b.c);
       const v = w.vmax || null;
-      a.adj.push({ to: b.id, km, v });
-      b.adj.push({ to: a.id, km, v });
+      const n = w.nivel || 0;
+      a.adj.push({ to: b.id, km, v, n });
+      b.adj.push({ to: a.id, km, v, n });
     }
     tramos.push(w.coords);
   }
@@ -34,7 +35,35 @@ export function construirGrafoFerro(datos) {
     km += l;
     if (w.vmax) kmConVel += l;
   });
-  return { nodos, grid, tramos, vmax: datos.ways.map((w) => w.vmax || null), estaciones: datos.estaciones, km, kmConVel };
+  const g = { nodos, grid, tramos, niveles: datos.ways.map((w) => w.nivel || 0), vmax: datos.ways.map((w) => w.vmax || null), km, kmConVel };
+  // Estaciones sin etiqueta de nivel: subterráneas si la vía más cercana va en túnel.
+  g.estaciones = datos.estaciones.map((e) => {
+    if (e.sub) return e;
+    const c = nodoCercano(g, e.pos, 0.08);
+    return c && c.nodo.adj.length && c.nodo.adj.every((x) => x.n === 1) ? { ...e, sub: true } : e;
+  });
+  return g;
+}
+
+// Nivel de cada segmento de una geometría que sigue la vía real (0/1/2).
+// Sirve también para partidas antiguas, cuyas vías no guardaban el nivel.
+export function nivelesGeom(g, geom) {
+  if (!g || geom.length < 2) return null;
+  if (!g.porC) {
+    g.porC = new Map();
+    for (const n of g.nodos.values()) g.porC.set(`${n.c[0]},${n.c[1]}`, n);
+  }
+  const porC = g.porC;
+  const niveles = [];
+  let alguno = false;
+  for (let i = 1; i < geom.length; i++) {
+    const a = porC.get(`${geom[i - 1][0]},${geom[i - 1][1]}`), b = porC.get(`${geom[i][0]},${geom[i][1]}`);
+    const e = a && b && a.adj.find((x) => x.to === b.id);
+    const n = e ? e.n || 0 : 0;
+    if (n) alguno = true;
+    niveles.push(n);
+  }
+  return alguno ? niveles : null;
 }
 
 export function nodoCercano(g, pos, maxKm) {
@@ -169,11 +198,13 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
   // Geometría y tiempo de marcha por la velocidad máxima de cada tramo (OSM),
   // limitada por la del tren.
   const geom = [];
+  const niveles = [];
   let min = 0, kmSinVel = 0, kmVia = 0;
   for (let u = fin; u != null; u = prev.get(u)?.u) {
     geom.push(g.nodos.get(u).c);
     const p = prev.get(u);
     if (p) {
+      niveles.push(p.e.n || 0);
       const v = Math.min(OPERACION.velTrenKmh, p.e.v || OPERACION.velViaSinDatoKmh);
       if (!p.e.v) kmSinVel += p.e.km;
       kmVia += p.e.km;
@@ -181,7 +212,8 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
     }
   }
   geom.reverse();
-  return { geom, km: kmVia + distKm(a, geom[0]) + distKm(b, geom[geom.length - 1]), kmVia, minMarcha: min, kmSinVel };
+  niveles.reverse();
+  return { geom, niveles, km: kmVia + distKm(a, geom[0]) + distKm(b, geom[geom.length - 1]), kmVia, minMarcha: min, kmSinVel };
 }
 
 export const RADIO_CURVA_M = 500; // radio objetivo de las curvas de vía nueva
@@ -203,10 +235,11 @@ export function calcularTramo(g, a, b) {
       // El trazado va solo por la vía: el tren para en el punto de la vía más
       // cercano a la estación (el punto OSM de la estación suele quedar a un lado).
       const geom = r.geom.length > 1 ? r.geom : [r.geom[0], r.geom[0]];
+      const niveles = r.geom.length > 1 && r.niveles.some((n) => n) ? r.niveles : null;
       const km = r.km;
       const extra = Math.max(0, km - r.kmVia); // accesos desde la estación hasta la vía
       const minMarcha = r.minMarcha + (extra / OPERACION.velViaSinDatoKmh) * 60;
-      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel, sobreVia: true };
+      return { geom, km, existente: true, minMarcha, kmSinVel: r.kmSinVel, sobreVia: true, ...(niveles ? { niveles } : {}) };
     }
   }
   return { geom: [a, b], km: recta, existente: false };

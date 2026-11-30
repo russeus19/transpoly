@@ -51,7 +51,7 @@ function prepararCapas(map) {
   }, primerEdificio);
   map.addLayer({
     id: 'ru-ferro', type: 'line', source: 'ru-ferro', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': MARRON, 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.2, 12, 2.5, 16, 5] },
+    paint: { 'line-color': MARRON, 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 0.85], 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.2, 12, 2.5, 16, 5] },
   }, primerEdificio);
   map.addLayer({
     id: 'ru-captacion', type: 'fill', source: 'ru-captacion',
@@ -75,17 +75,17 @@ function prepararCapas(map) {
     id: 'ru-destinos-nombres', type: 'symbol', source: 'ru-destinosPts', layout: { visibility: 'none', 'text-field': ['get', 'nombre'], 'text-font': fuente, 'text-size': 12, 'text-offset': [0, -1.2], 'text-anchor': 'bottom', 'text-optional': true },
     paint: { 'text-color': '#1d2430', 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
   });
-  map.addLayer({ id: 'ru-vias', type: 'line', source: 'ru-vias', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4a4a52', 'line-opacity': ['match', ['get', 'tipo'], 'tunel', 0.35, 1], 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 9, 4, 14, 8, 16, 5, 20, 80] } });
-  map.addLayer({ id: 'ru-lineas', type: 'line', source: 'ru-lineas', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.9, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 9, 2.5, 14, 5, 16, 3, 20, 48] } });
+  map.addLayer({ id: 'ru-vias', type: 'line', source: 'ru-vias', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4a4a52', 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 1], 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 9, 4, 14, 8, 16, 5, 20, 80] } });
+  map.addLayer({ id: 'ru-lineas', type: 'line', source: 'ru-lineas', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 0.9], 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 9, 2.5, 14, 5, 16, 3, 20, 48] } });
   map.addLayer({ id: 'ru-traza', type: 'line', source: 'ru-traza', filter: ['!', ['get', 'existente']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'estado'], 'choque', '#1d2430', 'tunel', '#b07a80', ROJO], 'line-width': ['match', ['get', 'estado'], 'choque', 6, 4], 'line-dasharray': [2, 1.2] } });
-  map.addLayer({ id: 'ru-traza-ex', type: 'line', source: 'ru-traza', filter: ['get', 'existente'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROJO, 'line-width': 5 } });
+  map.addLayer({ id: 'ru-traza-ex', type: 'line', source: 'ru-traza', filter: ['get', 'existente'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROJO, 'line-width': 5, 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 1] } });
   map.addLayer({
     id: 'ru-pasos', type: 'circle', source: 'ru-pasos',
     paint: { 'circle-radius': 4, 'circle-color': ROJO, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
   });
   map.addLayer({
     id: 'ru-ferro-est', type: 'circle', source: 'ru-ferroEst',
-    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.5, 12, 4.5, 16, 7], 'circle-color': '#f4efe6', 'circle-stroke-color': MARRON, 'circle-stroke-width': 2 },
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.5, 12, 4.5, 16, 7], 'circle-color': ['case', ['boolean', ['get', 'sub'], false], '#cfc6b8', '#f4efe6'], 'circle-stroke-color': MARRON, 'circle-stroke-width': 2 },
   });
   map.addLayer({
     id: 'ru-estaciones', type: 'circle', source: 'ru-estaciones',

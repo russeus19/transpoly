@@ -22,6 +22,7 @@ export const ECONOMIA = {
   costeTrenKm: 12, // €/tren-km (energía, personal, mantenimiento del material)
   mantenimientoViaKmDia: 300, // €/km/día
   costeEstacionDia: 1400, // €/estación/día
+  costeEstacionSubDia: 3500, // estación subterránea: ventilación, bombeo, escaleras, iluminación (estimación)
 
   // Tarifa
   tarifaBase: 1.7,

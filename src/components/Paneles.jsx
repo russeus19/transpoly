@@ -24,7 +24,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   const tramoTxt = (i) => `${nombrePunto(borrador.puntos[i])} → ${nombrePunto(borrador.puntos[i + 1])}`;
   const extraTunel = (i) => borrador.tramos[i].km * (ECONOMIA.via.tunel.eurKm - ECONOMIA.via[borrador.tipoVia].eurKm);
   const enTunel = (borrador.tramos || []).map((t, i) => (t && t.tunel && !t.existente ? i : -1)).filter((i) => i >= 0);
-  const subterraneas = borrador.puntos.map((pt, i) => (pt.subterranea && pt.id == null ? i : -1)).filter((i) => i >= 0);
+  const subterraneas = borrador.puntos.map((pt, i) => (pt.subterranea && pt.id == null && !pt.real ? i : -1)).filter((i) => i >= 0);
   const bloqueado = estado.choques.length > 0 || estado.comprobando.length > 0 ||
     estado.puntosChoque.length > 0 || estado.puntosComprobando.length > 0;
   const sinComprobar = estado.sinComprobar.length + estado.puntosSinComprobar.length;
@@ -59,6 +59,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         <div><span>Longitud · tiempo de viaje</span><span>{p.km.toFixed(1)} km · {Math.round(minutosBorrador(S.red, borrador))} min</span></div>
         <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
         <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km)</span><span>{eur(p.costeVias)}</span></div>
+        {(p.kmTunel > 0.05 || p.kmViaducto > 0.05) && <div><span>Superficie · túnel · viaducto</span><span>{(p.km - p.kmTunel - p.kmViaducto).toFixed(1)} · {p.kmTunel.toFixed(1)} · {p.kmViaducto.toFixed(1)} km</span></div>}
         {!editada && <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>}
         {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
         <div className="tot"><span>Total</span><span className={falta ? 'neg' : ''}>{eur(p.total)}</span></div>

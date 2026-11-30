@@ -6,7 +6,7 @@ import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm } from './sim/geo.js';
 import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { contarEdificios, contarEdificiosPunto } from './data/edificios.js';
-import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, SNAP_ESTACION_KM } from './sim/ferro.js';
+import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
@@ -64,6 +64,20 @@ export default function App() {
       .catch((e) => { if (vivo) setFerro({ estado: 'error', g: null, msg: e.message }); });
     return () => { vivo = false; };
   }, []);
+
+  // Partidas anteriores a los túneles: se completa el nivel de las vías existentes
+  // con la red real, y se marcan las estaciones reales subterráneas.
+  useEffect(() => {
+    if (!S || !ferro.g || S.red.nivelesOk) return;
+    const subReal = new Set(ferro.g.estaciones.filter((e) => e.sub).map((e) => e.id));
+    const vias = S.red.vias.map((v) => {
+      if (v.tipo !== 'existente' || v.niveles || !v.geom) return v;
+      const n = nivelesGeom(ferro.g, v.geom);
+      return n ? { ...v, niveles: n } : v;
+    });
+    const estaciones = S.red.estaciones.map((e) => (e.real && subReal.has(e.real) && !e.subterranea ? { ...e, subterranea: true } : e));
+    setS((s) => ({ ...s, red: { ...s.red, vias, estaciones, nivelesOk: true } }));
+  }, [S, ferro.g]);
 
   const prep = useMemo(() => (datos ? prepararCiudad(datos) : null), [datos]);
   const red = S ? S.red : null;
@@ -189,7 +203,7 @@ export default function App() {
         const f = enReal[0];
         const osm = f.properties.osm;
         if (borrador.puntos.some((p) => p.real === osm)) return aviso('Esa estación ya está en la línea');
-        return anadir({ pos: f.geometry.coordinates, nombre: f.properties.nombre, real: osm });
+        return anadir({ pos: f.geometry.coordinates, nombre: f.properties.nombre, real: osm, ...(f.properties.sub ? { subterranea: true } : {}) });
       }
       let pos = [e.lngLat.lng, e.lngLat.lat];
       // Junto a la vía real, la estación se coloca sobre ella.
