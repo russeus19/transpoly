@@ -117,7 +117,7 @@ export function ferroGeo(g) {
   };
 }
 
-// Tren de 3 coches a escala: 25 m × 3 m, 4,2 m de alto, con techo gris.
+// Tren de 3 coches a escala: 25 m × 3 m, 4,2 m de alto; caja blanca y techo del color de la línea.
 export const COCHE = { largoM: 25, anchoM: 3, altoM: 4.2, holguraM: 1, coches: 3 };
 
 export function trenesGeo(trenes) {
@@ -136,8 +136,9 @@ export function trenesGeo(trenes) {
       const atras = k * paso + COCHE.largoM / 2000;
       const s = t.sentido === 0 ? cabeza - atras : cabeza + atras;
       const { p, ang } = puntoYRumbo(t.path, t.cum, s);
-      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM, COCHE.anchoM), { color: t.color, base: 0.4, alto: COCHE.altoM }));
-      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM - 2, COCHE.anchoM - 0.8), { color: '#cfd3d8', base: COCHE.altoM, alto: COCHE.altoM + 0.35 }));
+      // Caja blanca y techo del color de la línea (visible desde arriba)
+      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM, COCHE.anchoM), { color: '#f4f4f2', base: 0.4, alto: COCHE.altoM }));
+      cuerpos.push(poligono(rectangulo(p, ang, COCHE.largoM - 2, COCHE.anchoM - 0.8), { color: t.color, base: COCHE.altoM, alto: COCHE.altoM + 0.35 }));
     }
   }
   return { trenes: FC(puntos), trenes3d: FC(cuerpos) };
