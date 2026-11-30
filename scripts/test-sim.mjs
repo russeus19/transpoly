@@ -173,3 +173,24 @@ console.log('OK edificios');
   assert.deepEqual(estadoTramos(redVacia(), b).puntosComprobando, [1]);
   console.log('OK estaciones subterráneas');
 }
+
+// ---- Vía doble sin conectar y vía de otro ancho junto a la estación ----
+{
+  const { construirGrafoFerro: cg, calcularTramo: ct } = await import('../src/sim/ferro.js');
+  const vias = [];
+  const recta = (id0, a, b, n) => { const nodes = [], coords = []; for (let i = 0; i <= n; i++) { nodes.push(id0 + i); coords.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]); } return { nodes, coords }; };
+  // Vía 1 (ida) y vía 2 (vuelta), 5 m de separación, unidas solo a 15 km
+  const v1 = recta(1, [-3.80, 40.45], [-3.60, 40.45], 200);
+  const v2 = recta(5000, [-3.80, 40.45005], [-3.60, 40.45005], 200);
+  const union = { nodes: [v1.nodes[200], v2.nodes[200]], coords: [v1.coords[200], v2.coords[200]] };
+  // Vía de otro ancho (AVE), sin conexión, justo encima de la estación A
+  const ave = recta(9000, [-3.7801, 40.4501], [-3.7801, 40.47], 20);
+  vias.push(v1, v2, union, ave);
+  const gx = cg({ ways: vias, estaciones: [] });
+  const A = [-3.7801, 40.45006]; // más cerca de la vía 2 y del AVE
+  const B = [-3.7650, 40.44998]; // más cerca de la vía 1
+  const t = ct(gx, A, B);
+  assert.equal(t.existente, true, 'debe ir por la vía existente');
+  assert.ok(t.km < distKm(A, B) * 1.05, `sin rodeo: ${t.km}`);
+  console.log('OK vía doble y otro ancho');
+}

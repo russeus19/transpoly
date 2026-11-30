@@ -85,23 +85,97 @@ export function rutaFerro(g, idA, idB, maxKm = Infinity) {
 }
 
 export const SNAP_ESTACION_KM = 0.2; // una estación nueva junto a la vía se coloca sobre ella
-const SNAP_TRAMO_KM = 0.35;
+export const RADIO_ENGANCHE_KM = 0.35; // vías que se consideran «de» una estación
 
-// Tramo entre dos puntos del borrador: por vía existente si ambos están junto a la vía
-// y el rodeo es razonable; si no, vía nueva en recta.
+export function nodosCercanos(g, pos, maxKm) {
+  const cx = Math.floor(pos[0] / CELDA), cy = Math.floor(pos[1] / CELDA);
+  const r = Math.ceil(maxKm / 0.8) + 1;
+  const out = [];
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dy = -r; dy <= r; dy++) {
+      const lista = g.grid.get(`${cx + dx},${cy + dy}`);
+      if (!lista) continue;
+      for (const n of lista) {
+        const d = distKm(pos, n.c);
+        if (d < maxKm) out.push({ nodo: n, d });
+      }
+    }
+  }
+  return out;
+}
+
+class Monticulo {
+  constructor() { this.k = []; this.v = []; }
+  get size() { return this.k.length; }
+  push(k, v) {
+    const K = this.k, V = this.v;
+    let i = K.length; K.push(k); V.push(v);
+    while (i > 0) { const p = (i - 1) >> 1; if (K[p] <= K[i]) break; [K[p], K[i]] = [K[i], K[p]]; [V[p], V[i]] = [V[i], V[p]]; i = p; }
+  }
+  pop() {
+    const K = this.k, V = this.v, top = [K[0], V[0]];
+    const lk = K.pop(), lv = V.pop();
+    if (K.length) {
+      K[0] = lk; V[0] = lv;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1; let m = i;
+        if (l < K.length && K[l] < K[m]) m = l;
+        if (r < K.length && K[r] < K[m]) m = r;
+        if (m === i) break;
+        [K[m], K[i]] = [K[i], K[m]]; [V[m], V[i]] = [V[i], V[m]]; i = m;
+      }
+    }
+    return top;
+  }
+}
+
+// Mejor camino por la vía entre dos puntos. Se parte de TODAS las vías a menos de
+// RADIO_ENGANCHE_KM de cada punto: en vía doble cada vía es una pieza distinta en OSM
+// y la más cercana puede ser la del otro sentido, o una vía de otro ancho sin conexión.
+// El coste incluye la distancia de enganche en cada extremo.
+export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCHE_KM) {
+  const origenes = nodosCercanos(g, a, radio);
+  const destinos = new Map(nodosCercanos(g, b, radio).map((x) => [x.nodo.id, x.d]));
+  if (!origenes.length || !destinos.size) return null;
+  const dist = new Map();
+  const prev = new Map();
+  const h = new Monticulo();
+  for (const { nodo, d } of origenes) {
+    if (d < (dist.get(nodo.id) ?? Infinity)) { dist.set(nodo.id, d); h.push(d, nodo.id); }
+  }
+  const cerrados = new Set();
+  let mejor = Infinity, fin = null;
+  while (h.size) {
+    const [du, u] = h.pop();
+    if (cerrados.has(u) || du > (dist.get(u) ?? Infinity)) continue;
+    cerrados.add(u);
+    if (du >= mejor || du > maxKm) break;
+    const salida = destinos.get(u);
+    if (salida != null && du + salida < mejor) { mejor = du + salida; fin = u; }
+    for (const e of g.nodos.get(u).adj) {
+      const nd = du + e.km;
+      if (nd < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, nd); prev.set(e.to, u); h.push(nd, e.to); }
+    }
+  }
+  if (fin == null) return null;
+  const geom = [];
+  for (let u = fin; u != null; u = prev.get(u)) geom.push(g.nodos.get(u).c);
+  geom.reverse();
+  return { geom, km: mejor };
+}
+
+// Tramo entre dos puntos del borrador: por vía existente si hay camino por la vía
+// con un rodeo razonable; si no, vía nueva en recta.
 export function calcularTramo(g, a, b) {
   const recta = distKm(a, b);
+  const limite = recta * 1.8 + 1;
   if (g) {
-    const na = nodoCercano(g, a, SNAP_TRAMO_KM);
-    const nb = nodoCercano(g, b, SNAP_TRAMO_KM);
-    if (na && nb) {
-      const r = rutaFerro(g, na.nodo.id, nb.nodo.id, recta * 1.8 + 1);
-      if (r && r.km <= recta * 1.8 + 1) {
-        const geom = [a, ...r.geom, b];
-        let km = 0;
-        for (let i = 1; i < geom.length; i++) km += distKm(geom[i - 1], geom[i]);
-        return { geom, km, existente: true };
-      }
+    const r = rutaEntrePuntos(g, a, b, limite);
+    if (r && r.km <= limite) {
+      const geom = [a, ...r.geom, b];
+      let km = 0;
+      for (let i = 1; i < geom.length; i++) km += distKm(geom[i - 1], geom[i]);
+      return { geom, km, existente: true };
     }
   }
   return { geom: [a, b], km: recta, existente: false };
