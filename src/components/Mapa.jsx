@@ -91,7 +91,7 @@ function prepararCapas(map) {
   map.addLayer({
     id: 'ru-estaciones', type: 'circle', source: 'ru-estaciones',
     paint: {
-      'circle-radius': ['case', ['boolean', ['get', 'desvio'], false], ['interpolate', ['linear'], ['zoom'], 9, 2.5, 15, 5], ['interpolate', ['linear'], ['zoom'], 9, 4.5, 15, 9]],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['boolean', ['get', 'desvio'], false], 2.5, 4.5], 15, ['case', ['boolean', ['get', 'desvio'], false], 5, 9]],
       'circle-color': ['case', ['boolean', ['get', 'desvio'], false], '#1d2430', ['get', 'sub'], '#c9cdd4', '#ffffff'],
       'circle-stroke-color': ['case', ['boolean', ['get', 'desvio'], false], '#ffffff', '#1d2430'],
       'circle-stroke-width': ['case', ['boolean', ['get', 'desvio'], false], 1.5, 2.5],
