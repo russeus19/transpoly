@@ -181,12 +181,18 @@ export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, 
     const tirador = (pt) => (listo.current ? map.queryRenderedFeatures([[pt.x - 18, pt.y - 18], [pt.x + 18, pt.y + 18]], { layers: ['ru-tiradores'] })[0] : null);
     const inicio = (e) => {
       if (e.originalEvent?.touches && e.originalEvent.touches.length > 1) return;
-      const f = tirador(e.point);
-      if (!f) return;
+      let f = tirador(e.point);
+      let h = f ? { ...f.properties } : null;
+      if (!f && listo.current) {
+        // Trazado por vía existente: agarrarlo sirve para salirse de ella.
+        const pt = e.point;
+        const tr = map.queryRenderedFeatures([[pt.x - 10, pt.y - 10], [pt.x + 10, pt.y + 10]], { layers: ['ru-traza-ex', 'ru-traza'] }).find((x) => x.properties.salida);
+        if (tr) h = { tipo: 'salida', i: tr.properties.i, J: [e.lngLat.lng, e.lngLat.lat] };
+      }
+      if (!h) return;
       e.preventDefault();
       map.dragPan.disable();
       map.touchZoomRotate?.disable();
-      const h = { ...f.properties };
       drag = { h, p0: e.point, movido: false };
       drag.t = setTimeout(() => {
         if (drag && !drag.movido) { cb.current.onLargo?.(drag.h); ignorarClickHasta = Date.now() + 400; acabar(); }

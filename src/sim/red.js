@@ -103,7 +103,7 @@ export function proyectar(geom, pos) {
 }
 
 // Parte una geometría por un punto proyectado: [hasta el punto, desde el punto].
-function partirGeom(g, pr) {
+export function partirGeom(g, pr) {
   return [[...g.slice(0, pr.j + 1), pr.P], [pr.P, ...g.slice(pr.j + 1)]];
 }
 
@@ -117,9 +117,17 @@ export function viaCercana(red, pos, maxM) {
     if (pr && pr.d <= maxM && (!mejor || pr.d < mejor.pr.d)) mejor = { via: v, g, pr };
   }
   if (!mejor) return null;
-  const [gA, gB] = partirGeom(mejor.g, mejor.pr);
+  return datosEnVia(mejor.via, mejor.g, mejor.pr);
+}
+function datosEnVia(via, g, pr) {
+  const [gA, gB] = partirGeom(g, pr);
   const lA = longitudKm(gA), lB = longitudKm(gB);
-  return { via: mejor.via, P: mejor.pr.P, gA, gB, frac: lA + lB > 0 ? lA / (lA + lB) : 0.5, mA: lA * 1000, mB: lB * 1000 };
+  return { via, P: pr.P, gA, gB, frac: lA + lB > 0 ? lA / (lA + lB) : 0.5, mA: lA * 1000, mB: lB * 1000 };
+}
+// Igual que viaCercana, pero sobre una vía concreta.
+export function viaEnPunto(red, via, pos) {
+  const g = geomVia(via, via.a, mapaEstaciones(red));
+  return datosEnVia(via, g, proyectar(g, pos));
 }
 
 // Tramo del borrador que reutiliza parte de una vía construida, desde su extremo

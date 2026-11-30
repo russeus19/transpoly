@@ -5,7 +5,8 @@ import { DEMANDA } from '../config/economia.js';
 
 const FC = (features) => ({ type: 'FeatureCollection', features });
 const punto = (c, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: c } });
-const linea = (cs, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: cs } });
+const lineaF = (cs, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: cs } });
+const linea = lineaF;
 const poligono = (ring, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'Polygon', coordinates: [ring] } });
 
 export const vacio = FC([]);
@@ -138,6 +139,11 @@ export function borradorGeo(red, borrador) {
   const tramos = [];
   for (let i = 0; i + 1 < pts.length; i++) {
     const t = borrador.tramos && borrador.tramos[i];
+    // Tramos por vía que ya existe (real o tuya): se pueden agarrar para salirse de ella.
+    const a = borrador.puntos[i], b = borrador.puntos[i + 1];
+    const yaTuya = a.id != null && b.id != null && !!mapaVias(red).get(viaKey(a.id, b.id));
+    const salida = !!t && !t.reutiliza && (t.existente || yaTuya);
+    const linea = (cs, props) => lineaF(cs, { ...props, i, salida });
     const estado = !t ? 'nueva' : t.existente ? 'existente' : t.tunel || borrador.tipoVia === 'tunel' ? 'tunel' : t.edificios > 0 ? 'choque' : 'nueva';
     if (estado === 'choque' && t.choques && t.choques.length) {
       tramos.push(linea(t.geom, { existente: false, estado: 'nueva' }));

@@ -37,7 +37,7 @@ function ListaTramos({ tramos, nombre }) {
   );
 }
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
   const p = presupuestoBorrador(S.red, borrador);
   const est = mapaEstaciones(S.red);
@@ -59,16 +59,10 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   return (
     <>
       <Cabecera titulo={editada ? `Modificar ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
-      <div className="seg" role="group" aria-label="Al tocar el mapa">
-        <button className={borrador.modo !== 'desvio' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca para poner parada</small></button>
-        <button className={borrador.modo === 'desvio' ? 'on' : ''} onClick={() => onModo('desvio')}>Desvío<small>toca sobre una vía</small></button>
-      </div>
-      <p className="hint">{borrador.modo === 'desvio'
-        ? 'Toca sobre una vía (la tuya o la real) donde quieras separarte: hasta ahí la línea va por esa vía y desde ahí sale vía nueva. El desvío no es una parada.'
-        : editada
+      <p className="hint">{editada
         ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×. Arrastra el punto blanco de un tramo nuevo para curvarlo.'
         : borrador.puntos.length
-        ? 'Toca para añadir paradas. Arrastra el punto blanco de un tramo nuevo para curvarlo; mantén pulsado un punto para quitarlo. Junto a la vía real, la línea va por ella y sale mucho más barata.'
+        ? 'Toca para añadir paradas. Arrastra el punto blanco de un tramo nuevo para curvarlo; mantén pulsado un punto para quitarlo. Para salirte de una vía que ya existe, agarra el trazado rojo continuo donde quieras separarte y tira. Junto a la vía real, la línea va por ella y sale mucho más barata.'
         : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
       {borrador.puntos.length > 0 && (
         <div className="stops">{borrador.puntos.map((pt, i) => (
