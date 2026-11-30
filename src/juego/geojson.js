@@ -1,7 +1,6 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
 import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia } from '../sim/red.js';
-import { circuloPoligono, suavizarTrazado, puntoYRumbo, rectangulo } from '../sim/geo.js';
-import { RADIO_CURVA_M } from '../sim/ferro.js';
+import { circuloPoligono, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { DEMANDA } from '../config/economia.js';
 
 const FC = (features) => ({ type: 'FeatureCollection', features });
@@ -105,6 +104,32 @@ export function redGeo(red) {
   };
 }
 
+// Tramos del borrador que se pueden curvar: vía nueva aún sin construir.
+export function tramoCurvable(red, borrador, i) {
+  const t = borrador.tramos && borrador.tramos[i];
+  const a = borrador.puntos[i], b = borrador.puntos[i + 1];
+  if (!t || !a || !b || t.existente) return false;
+  return !(a.id != null && b.id != null && mapaVias(red).get(viaKey(a.id, b.id)));
+}
+
+// Tiradores de curva: uno por punto de paso y otro, más pequeño, en medio de cada
+// lado del polígono de control para añadir un punto nuevo; y las guías.
+function tiradoresBorrador(red, borrador, pts) {
+  const out = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    if (!tramoCurvable(red, borrador, i)) continue;
+    const pasos = borrador.puntos[i + 1].pasos || [];
+    const ctrl = [pts[i], ...pasos, pts[i + 1]];
+    if (pasos.length) out.push(linea(ctrl, {}));
+    pasos.forEach((c, k) => out.push(punto(c, { tipo: 'paso', i, k })));
+    for (let k = 0; k + 1 < ctrl.length; k++) {
+      const m = [(ctrl[k][0] + ctrl[k + 1][0]) / 2, (ctrl[k][1] + ctrl[k + 1][1]) / 2];
+      out.push(punto(m, { tipo: 'nuevo', i, k }));
+    }
+  }
+  return out;
+}
+
 export function borradorGeo(red, borrador) {
   if (!borrador) return { traza: vacio, puntos: vacio, captacion: vacio, pasos: vacio };
   const est = mapaEstaciones(red);
@@ -118,14 +143,8 @@ export function borradorGeo(red, borrador) {
       for (const tr of trozosPorTunel([t])) tramos.push(linea(tr.coords, { existente: true, estado, tunel: tr.tunel }));
     } else tramos.push(linea(t ? t.geom : [pts[i], pts[i + 1]], { existente: estado === 'existente', estado }));
   }
-  // Puntos de paso: los ya asignados a tramos y los pendientes hasta la próxima estación.
-  const pend = borrador.pendientes || [];
-  if (pend.length && pts.length) {
-    tramos.push(linea(suavizarTrazado([pts[pts.length - 1], ...pend], RADIO_CURVA_M).coords, { existente: false, estado: 'nueva' }));
-  }
-  const pasos = [...borrador.puntos.flatMap((p) => p.pasos || []), ...pend];
   return {
-    pasos: FC(pasos.map((c) => punto(c))),
+    pasos: FC(tiradoresBorrador(red, borrador, pts)),
     traza: FC(tramos),
     puntos: FC(borrador.puntos.map((p, i) => punto(pts[i], { nombre: p.id != null ? est.get(p.id).nombre : p.nombre, nueva: p.id == null, choque: !!(p.edificios > 0 && !p.subterranea) }))),
     captacion: FC(todas.map((c) => poligono(circuloPoligono(c, DEMANDA.radioAndandoKm)))),

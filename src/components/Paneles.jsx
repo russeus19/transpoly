@@ -12,7 +12,7 @@ function Cabecera({ titulo, onCerrar }) {
 const Stat = ({ t, v, cls = '' }) => <div className="stat"><small>{t}</small><b className={`num ${cls}`}>{v}</b></div>;
 const tono = (v) => (v >= 0 ? 'pos' : 'neg');
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
   const p = presupuestoBorrador(S.red, borrador);
   const est = mapaEstaciones(S.red);
@@ -32,16 +32,10 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   return (
     <>
       <Cabecera titulo={editada ? `Modificar ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
-      <div className="seg" role="group" aria-label="Al tocar el mapa">
-        <button className={borrador.modo !== 'curva' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca para poner parada</small></button>
-        <button className={borrador.modo === 'curva' ? 'on' : ''} onClick={() => onModo('curva')}>Curva<small>toca para guiar la vía</small></button>
-      </div>
-      <p className="hint">{borrador.modo === 'curva'
-        ? `Toca por dónde quieres que pase la vía; la siguiente estación cerrará el tramo con curvas de radio realista.${pendientes ? ` ${pendientes} punto${pendientes === 1 ? '' : 's'} de paso.` : ''}`
-        : editada
-        ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×.'
+      <p className="hint">{editada
+        ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×. Arrastra el punto blanco de un tramo nuevo para curvarlo.'
         : borrador.puntos.length
-        ? 'Sigue tocando para añadir paradas. Entre dos puntos junto a la vía real, la línea va por ella y sale mucho más barata.'
+        ? 'Toca para añadir paradas. Arrastra el punto blanco de un tramo nuevo para curvarlo; mantén pulsado un punto para quitarlo. Junto a la vía real, la línea va por ella y sale mucho más barata.'
         : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
       {borrador.puntos.length > 0 && (
         <div className="stops">{borrador.puntos.map((pt, i) => (

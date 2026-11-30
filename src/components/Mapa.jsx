@@ -79,9 +79,10 @@ function prepararCapas(map) {
   map.addLayer({ id: 'ru-lineas', type: 'line', source: 'ru-lineas', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 0.9], 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 9, 2.5, 14, 5, 16, 3, 20, 48] } });
   map.addLayer({ id: 'ru-traza', type: 'line', source: 'ru-traza', filter: ['!', ['get', 'existente']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'estado'], 'choque', '#1d2430', 'tunel', '#b07a80', ROJO], 'line-width': ['match', ['get', 'estado'], 'choque', 6, 4], 'line-dasharray': [2, 1.2] } });
   map.addLayer({ id: 'ru-traza-ex', type: 'line', source: 'ru-traza', filter: ['get', 'existente'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROJO, 'line-width': 5, 'line-opacity': ['case', ['boolean', ['get', 'tunel'], false], 0.25, 1] } });
+  // Guías de los tiradores de curva (polígono de control).
   map.addLayer({
-    id: 'ru-pasos', type: 'circle', source: 'ru-pasos',
-    paint: { 'circle-radius': 4, 'circle-color': ROJO, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
+    id: 'ru-guias', type: 'line', source: 'ru-pasos', filter: ['==', ['geometry-type'], 'LineString'],
+    paint: { 'line-color': ROJO, 'line-opacity': 0.45, 'line-width': 1.5, 'line-dasharray': [1, 2] },
   });
   map.addLayer({
     id: 'ru-ferro-est', type: 'circle', source: 'ru-ferroEst',
@@ -94,6 +95,16 @@ function prepararCapas(map) {
   map.addLayer({
     id: 'ru-puntos', type: 'circle', source: 'ru-puntos',
     paint: { 'circle-radius': 7, 'circle-color': ['case', ['get', 'choque'], '#1d2430', ['get', 'nueva'], '#ffffff', ROJO], 'circle-stroke-color': ROJO, 'circle-stroke-width': 3 },
+  });
+  // Tiradores para curvar los tramos nuevos: el punto de control (lleno) y los de añadir (pequeños).
+  map.addLayer({
+    id: 'ru-tiradores', type: 'circle', source: 'ru-pasos', filter: ['==', ['geometry-type'], 'Point'],
+    paint: {
+      'circle-radius': ['match', ['get', 'tipo'], 'paso', 9, 6],
+      'circle-color': '#ffffff',
+      'circle-opacity': ['match', ['get', 'tipo'], 'paso', 1, 0.75],
+      'circle-stroke-color': ROJO, 'circle-stroke-width': ['match', ['get', 'tipo'], 'paso', 3, 2],
+    },
   });
   // Trenes: punto con el mapa alejado; modelo a escala real al acercarse.
   map.addLayer({
@@ -129,13 +140,15 @@ function prepararCapas(map) {
   texto('ru-puntos-nombres', 'ru-puntos', ROJO);
 }
 
-export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, onTap, onError }) {
+export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, onTap, onArrastre, onLargo, onError }) {
   const contenedor = useRef(null);
   const mapRef = useRef(null);
   const listo = useRef(false);
   const ultimo = useRef({});
   const onTapRef = useRef(onTap);
   onTapRef.current = onTap;
+  const cb = useRef({});
+  cb.current = { onArrastre, onLargo };
   const girar = useRef(true);
   const [en3D, setEn3D] = useState(true);
 
@@ -158,7 +171,47 @@ export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, 
       for (const [k, v] of Object.entries(ultimo.current)) map.getSource(`ru-${k}`)?.setData(v);
     });
     map.on('error', (e) => { if (e && e.error && !listo.current) onError?.(e.error.message || String(e.error)); });
-    map.on('click', (e) => onTapRef.current?.(e, map));
+    // Arrastre de tiradores de curva (ratón y dedo); el mapa no se desplaza mientras tanto.
+    let drag = null, ignorarClickHasta = 0;
+    const tirador = (pt) => (listo.current ? map.queryRenderedFeatures([[pt.x - 18, pt.y - 18], [pt.x + 18, pt.y + 18]], { layers: ['ru-tiradores'] })[0] : null);
+    const inicio = (e) => {
+      if (e.originalEvent?.touches && e.originalEvent.touches.length > 1) return;
+      const f = tirador(e.point);
+      if (!f) return;
+      e.preventDefault();
+      map.dragPan.disable();
+      map.touchZoomRotate?.disable();
+      const h = { ...f.properties };
+      drag = { h, p0: e.point, movido: false };
+      drag.t = setTimeout(() => {
+        if (drag && !drag.movido) { cb.current.onLargo?.(drag.h); ignorarClickHasta = Date.now() + 400; acabar(); }
+      }, 550);
+    };
+    const mover = (e) => {
+      if (!drag) return;
+      if (!drag.movido) {
+        if (Math.hypot(e.point.x - drag.p0.x, e.point.y - drag.p0.y) < 6) return;
+        drag.movido = true;
+        clearTimeout(drag.t);
+        drag.h = cb.current.onArrastre?.(drag.h, [e.lngLat.lng, e.lngLat.lat], 'inicio') || drag.h;
+      }
+      cb.current.onArrastre?.(drag.h, [e.lngLat.lng, e.lngLat.lat], 'mover');
+    };
+    const acabar = () => {
+      if (!drag) return;
+      clearTimeout(drag.t);
+      if (drag.movido) { cb.current.onArrastre?.(drag.h, null, 'fin'); ignorarClickHasta = Date.now() + 300; }
+      drag = null;
+      map.dragPan.enable();
+      map.touchZoomRotate?.enable();
+    };
+    map.on('mousedown', inicio); map.on('touchstart', inicio);
+    map.on('mousemove', mover); map.on('touchmove', mover);
+    map.on('mouseup', acabar); map.on('touchend', acabar); map.on('touchcancel', acabar);
+    map.on('click', (e) => {
+      if (Date.now() < ignorarClickHasta || tirador(e.point)) return; // un toque en un tirador no pone estación
+      onTapRef.current?.(e, map);
+    });
     map.on('moveend', () => setEn3D(map.getPitch() > 5));
     const parar = () => { girar.current = false; };
     map.on('mousedown', parar);

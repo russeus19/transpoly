@@ -131,13 +131,21 @@ export default function App() {
   const minDia = S ? S.tMin % 1440 : 0; // continuo: el movimiento de los trenes es suave
   const trenes = useMemo(() => trenesGeo(red && modo === 'juego' ? posicionesTrenes(red, infos, minDia) : []), [red, infos, minDia, modo]);
 
+  // Mientras se arrastra un tirador, la previsión (cara de calcular) se congela.
+  const [arrastrando, setArrastrando] = useState(false);
+  const previsionRef = useRef(null);
   const prevision = useMemo(() => {
+    if (arrastrando) return previsionRef.current;
+    previsionRef.current = calcPrevision();
+    return previsionRef.current;
+  }, [borrador, red, prep, asig, costes, arrastrando]); // eslint-disable-line react-hooks/exhaustive-deps
+  function calcPrevision() {
     if (!borrador || borrador.puntos.length < 2 || !asig) return null;
     const { red: r2 } = construirLinea(red, borrador);
     const a = asignar(prep, r2);
     const c = costesRed(r2);
     return { viajeros: a.viajerosDia - asig.viajerosDia, ingresos: a.ingresosDia - asig.ingresosDia, costes: c.totalDia - costes.totalDia, perdidos: a.perdidosDia - asig.perdidosDia };
-  }, [borrador, red, prep, asig, costes]);
+  }
 
   // ---- Acciones ----
   const abrir = (p) => {
@@ -172,15 +180,8 @@ export default function App() {
       const est = new Map(S.red.estaciones.map((x) => [x.id, x]));
       const posDe = (p) => (p.id != null ? est.get(p.id).pos : p.pos);
       // Añade un punto y calcula el tramo desde el anterior (por vía existente si es posible).
-      const pasos = borrador.pendientes || [];
-      // Modo curva: cada toque es un punto de paso de la vía hasta la siguiente estación.
-      if (borrador.modo === 'curva') {
-        if (!borrador.puntos.length) return aviso('Empieza colocando una estación');
-        const c = [e.lngLat.lng, e.lngLat.lat];
-        return setBorrador((b) => ({ ...b, pendientes: [...(b.pendientes || []), c] }));
-      }
-      const anadir = (p0) => {
-        const p = pasos.length ? { ...p0, pasos } : p0;
+      const pasos = [];
+      const anadir = (p) => {
         const puntos = [...borrador.puntos, p];
         const tramos = [...(borrador.tramos || [])];
         let pendiente = null;
@@ -254,6 +255,51 @@ export default function App() {
     setBorrador({ ...b, puntos, tramos, pendientes: [] });
     if (pendiente) comprobarEdificios(...pendiente);
   };
+  // Curvas: arrastrar un tirador mueve (o crea) un punto de paso del tramo i.
+  const rehacerTramo = (b, i) => {
+    const est = new Map(S.red.estaciones.map((x) => [x.id, x]));
+    const posDe = (q) => (q.id != null ? est.get(q.id).pos : q.pos);
+    const pasos = b.puntos[i + 1].pasos || [];
+    const t = tramoConPasos(posDe(b.puntos[i]), pasos, posDe(b.puntos[i + 1]));
+    const tramos = [...b.tramos];
+    tramos[i] = { ...t, comprobando: true, porComprobar: true, ...(b.tramos[i]?.tunel ? { tunel: true } : {}) };
+    return { ...b, tramos };
+  };
+  const conPasos = (b, i, f) => {
+    const puntos = [...b.puntos];
+    const pasos = f([...(puntos[i + 1].pasos || [])]);
+    const { pasos: _p, ...resto } = puntos[i + 1];
+    puntos[i + 1] = pasos.length ? { ...resto, pasos } : resto;
+    return rehacerTramo({ ...b, puntos }, i);
+  };
+  const onArrastre = (h, c, fase) => {
+    const i = +h.i, k = +h.k;
+    if (fase === 'inicio') {
+      setArrastrando(true);
+      if (h.tipo === 'nuevo') {
+        setBorrador((b) => conPasos(b, i, (p) => { p.splice(k, 0, c); return p; }));
+        return { tipo: 'paso', i, k };
+      }
+      return h;
+    }
+    if (fase === 'mover') return setBorrador((b) => conPasos(b, i, (p) => { p[k] = c; return p; }));
+    setArrastrando(false);
+  };
+  const onLargo = (h) => {
+    if (h.tipo !== 'paso') return;
+    const i = +h.i, k = +h.k;
+    setBorrador((b) => conPasos(b, i, (p) => p.filter((_, j) => j !== k)));
+  };
+  // Al soltar un tirador, se comprueba si el tramo curvado atraviesa edificios.
+  useEffect(() => {
+    if (arrastrando || !borrador || !borrador.tramos) return;
+    const lista = borrador.tramos.map((t, i) => (t && t.porComprobar ? i : -1)).filter((i) => i >= 0);
+    if (!lista.length) return;
+    const tramos = borrador.tramos;
+    setBorrador((b) => ({ ...b, tramos: b.tramos.map((t) => (t && t.porComprobar ? { ...t, porComprobar: false } : t)) }));
+    lista.forEach((i) => comprobarEdificios(i, tramos[i]));
+  }, [borrador, arrastrando]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const editarTrazado = (lineaId) => {
     const l = S.red.lineas.find((x) => x.id === lineaId);
     setBorrador(borradorDeLinea(S.red, l));
@@ -306,13 +352,8 @@ export default function App() {
     tramos[i] = { ...tramos[i], tunel: !tramos[i].tunel };
     return { ...b, tramos };
   });
-  // Deshacer: primero los puntos de paso pendientes; luego la última estación (sus puntos
-  // de paso vuelven a quedar pendientes).
-  const deshacer = () => setBorrador((b) => {
-    if (b.pendientes && b.pendientes.length) return { ...b, pendientes: b.pendientes.slice(0, -1) };
-    const ultima = b.puntos[b.puntos.length - 1];
-    return { ...b, puntos: b.puntos.slice(0, -1), tramos: (b.tramos || []).slice(0, Math.max(0, b.puntos.length - 2)), pendientes: (ultima && ultima.pasos) || [] };
-  });
+  // Deshacer: quita la última estación.
+  const deshacer = () => setBorrador((b) => ({ ...b, puntos: b.puntos.slice(0, -1), tramos: (b.tramos || []).slice(0, Math.max(0, b.puntos.length - 2)), pendientes: [] }));
   const construir = () => {
     const p = presupuestoBorrador(S.red, borrador);
     const e = estadoTramos(S.red, borrador);
@@ -355,7 +396,7 @@ export default function App() {
 
   let contenidoPanel = null;
   if (modo === 'juego' && S && asig) {
-    if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onModo={(m) => setBorrador({ ...borrador, modo: m })} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onQuitar={quitarPunto} onInvertir={invertir} onCerrar={() => abrir(borrador.editando != null ? 'lineas' : null)} onConstruir={construir} />;
+    if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onQuitar={quitarPunto} onInvertir={invertir} onCerrar={() => abrir(borrador.editando != null ? 'lineas' : null)} onConstruir={construir} />;
     if (panel === 'lineas') contenidoPanel = <PanelLineas S={S} asig={asig} costes={costes} infos={infos} onTrenes={trenesLinea} onNueva={() => empezarLinea()} onTrazado={editarTrazado} onCambiar={cambiarLinea} onCerrarLinea={cerrar} onCerrar={() => abrir(null)} />;
     if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} metrica={metrica} onMetrica={setMetrica} leyenda={capaDemanda.leyenda} zonaSel={zonaSel} onCerrarZona={() => setZonaSel(null)} onCerrar={() => abrir(null)} />;
     if (panel === 'finanzas') contenidoPanel = <PanelFinanzas S={S} asig={asig} costes={costes} onCerrar={() => abrir(null)} />;
@@ -364,7 +405,7 @@ export default function App() {
 
   return (
     <>
-      <Mapa centro={ciudad.centro} modo={modo} zoomJuego={ciudad.zoomJuego} capas={capas} demanda={panel === 'demanda'} trenes={trenes} onTap={onTap} onError={setError} />
+      <Mapa centro={ciudad.centro} modo={modo} zoomJuego={ciudad.zoomJuego} capas={capas} demanda={panel === 'demanda'} trenes={trenes} onTap={onTap} onArrastre={onArrastre} onLargo={onLargo} onError={setError} />
 
       {modo === 'juego' && S && (
         <>
