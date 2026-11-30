@@ -4,7 +4,8 @@ import { distKm, solapeCirculos } from '../src/sim/geo.js';
 import { redVacia, presupuestoBorrador, construirLinea, infoLinea, costesRed, cambiarTrenes } from '../src/sim/red.js';
 import { prepararCiudad, asignar, tiempoCoche, cuotaTransporte } from '../src/sim/demanda.js';
 import { posicionesTrenes } from '../src/sim/trenes.js';
-import { ciudadMadridAprox } from '../src/data/madridAprox.js';
+import { readFileSync } from 'node:fs';
+import { decodificarEDM } from '../src/data/madridEDM.js';
 import { ciudadSintetica } from '../src/data/sintetico.js';
 
 // Geometría
@@ -19,11 +20,12 @@ assert.ok(cuotaTransporte(20, 40) > cuotaTransporte(40, 40));
 console.log('coche 10 km punta/valle:', tiempoCoche(10, true).toFixed(1), tiempoCoche(10, false).toFixed(1), 'min');
 
 const t0 = Date.now();
-const madrid = prepararCiudad(ciudadMadridAprox());
-console.log(`Madrid aprox: ${madrid.zonas.length} zonas, ${madrid.pares.length} pares, ${(madrid.viajesDia / 1e6).toFixed(2)} M viajes/día entre zonas (${Date.now() - t0} ms)`);
+const madridDatos = decodificarEDM(JSON.parse(readFileSync(new URL('../public/data/madrid/zonas-edm.json', import.meta.url))));
+const madrid = prepararCiudad(madridDatos);
+console.log(`Madrid (padrón + EDM2018): ${madrid.zonas.length} zonas, ${Math.round(madrid.zonas.reduce((s, z) => s + z.pob, 0)).toLocaleString('es-ES')} hab, ${madrid.pares.length} pares, ${(madrid.viajesDia / 1e6).toFixed(2)} M viajes/día entre zonas (${Date.now() - t0} ms)`);
 
 const z = Object.fromEntries(madrid.zonas.map((x) => [x.nombre, x]));
-const nombres = ['Móstoles', 'Alcorcón', 'Latina', 'Centro', 'Salamanca', 'Ciudad Lineal', 'San Blas-Canillejas', 'Coslada', 'Torrejón de Ardoz', 'Alcalá de Henares'];
+const nombres = ['Móstoles', 'Alcorcón', 'Lucero', 'Sol', 'Recoletos', 'Ventas', 'Simancas', 'Coslada', 'Torrejón de Ardoz', 'Alcalá de Henares'];
 const borrador = { tipoVia: 'superficie', puntos: nombres.map((n) => ({ pos: z[n].c, nombre: n })) };
 let red = redVacia();
 const pres = presupuestoBorrador(red, borrador);
@@ -53,10 +55,10 @@ const b2 = {
   tipoVia: 'tunel',
   puntos: [
     { pos: z['Getafe'].c, nombre: 'Getafe' },
-    { pos: z['Usera'].c, nombre: 'Usera' },
-    { id: est.get('Centro') },
-    { pos: z['Chamberí'].c, nombre: 'Chamberí' },
-    { pos: z['Chamartín'].c, nombre: 'Chamartín' },
+    { pos: z['Moscardó'].c, nombre: 'Moscardó' },
+    { id: est.get('Sol') },
+    { pos: z['Trafalgar'].c, nombre: 'Trafalgar' },
+    { pos: z['Castillejos'].c, nombre: 'Castillejos' },
     { pos: z['Alcobendas'].c, nombre: 'Alcobendas' },
   ],
 };
@@ -74,6 +76,15 @@ assert.equal(posicionesTrenes(red, red.lineas.map((l) => infoLinea(red, l)), 3 *
 // Ciudad genérica
 const gen = prepararCiudad(ciudadSintetica({ centro: [2.35, 48.85] }));
 console.log(`Ciudad genérica: ${gen.zonas.length} zonas, ${gen.pares.length} pares`);
+// Datos reales: población y reparto modal
+assert.equal(madrid.zonas.length, 309);
+const pobTotal = madrid.zonas.reduce((s, z) => s + z.pob, 0);
+assert.ok(pobTotal > 7e6 && pobTotal < 7.3e6, `población ${pobTotal}`);
+assert.ok(Math.abs(madrid.viajesDia - 7.83e6) < 0.1e6, `viajes mecanizados entre zonas ${madrid.viajesDia}`);
+const sol = madrid.zonas.find((x) => x.nombre === 'Sol'), torre = madrid.zonas.find((x) => x.nombre === 'Torrelodones');
+assert.ok(sol.cuotaTP > torre.cuotaTP, 'Sol usa más el transporte público que Torrelodones');
+assert.ok(madrid.zonas.some((x) => x.nombre === 'La Acebeda'));
+console.log(`Reparto TP mecanizado: Sol ${(sol.cuotaTP * 100).toFixed(0)} %, Torrelodones ${(torre.cuotaTP * 100).toFixed(0)} %, región ${(madrid.tpRegional * 100).toFixed(0)} %`);
 console.log('OK');
 
 // ---- Red ferroviaria real (datos sintéticos con el formato de Overpass) ----

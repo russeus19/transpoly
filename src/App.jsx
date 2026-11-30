@@ -11,7 +11,7 @@ import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
 import { cargarCiudad } from './data/cargarCiudad.js';
-import { zonasGeo, flujosGeo, redGeo, borradorGeo, trenesGeo, ferroGeo } from './juego/geojson.js';
+import { zonasGeo, seleccionGeo, redGeo, borradorGeo, trenesGeo, ferroGeo } from './juego/geojson.js';
 import { VELOCIDADES, ETIQUETAS_VEL, partidaNueva, guardar, leerGuardado, avanzar, eur, fechaTxt, horaTxt } from './juego/partida.js';
 
 const HERRAMIENTAS = [
@@ -43,6 +43,8 @@ export default function App() {
   const [borrador, setBorrador] = useState(null);
   const [estacionSel, setEstacionSel] = useState(null);
   const [vel, setVel] = useState(1);
+  const [metrica, setMetrica] = useState('poblacion');
+  const [zonaSel, setZonaSel] = useState(null);
   const [avisos, setAvisos] = useState([]);
   const [error, setError] = useState(null);
 
@@ -99,9 +101,8 @@ export default function App() {
   }, []);
 
   // Capas del mapa
-  const zonas = useMemo(() => (prep ? zonasGeo(prep) : null), [prep]);
-  const flujos = useMemo(() => (prep ? flujosGeo(prep) : null), [prep]);
-  const topFlujos = useMemo(() => (prep ? [...prep.pares].sort((a, b) => b.dia - a.dia).slice(0, 8) : []), [prep]);
+  const capaDemanda = useMemo(() => (prep ? zonasGeo(prep, asig, metrica) : null), [prep, asig, metrica]);
+  const geoSel = useMemo(() => (prep ? seleccionGeo(prep, zonaSel) : null), [prep, zonaSel]);
   const geoRed = useMemo(() => (red ? redGeo(red) : null), [red]);
   const geoBorr = useMemo(() => (red ? borradorGeo(red, borrador) : null), [red, borrador]);
   const geoFerro = useMemo(() => ferroGeo(ferro.g), [ferro.g]);
@@ -109,10 +110,10 @@ export default function App() {
   const ferroEst = useMemo(() => ({ ...geoFerro.ferroEst, features: geoFerro.ferroEst.features.filter((f) => !adoptadas.has(f.properties.osm)) }), [geoFerro, adoptadas]);
   const capas = useMemo(() => {
     const c = { ferro: geoFerro.ferro, ferroEst };
-    if (zonas) { c.zonas = zonas; c.flujos = flujos; }
+    if (capaDemanda) { c.zonas = capaDemanda.geo; Object.assign(c, geoSel); }
     if (geoRed && modo === 'juego') Object.assign(c, geoRed, geoBorr);
     return c;
-  }, [zonas, flujos, geoRed, geoBorr, modo, geoFerro, ferroEst]);
+  }, [capaDemanda, geoSel, geoRed, geoBorr, modo, geoFerro, ferroEst]);
   const minDia = S ? Math.floor((S.tMin % 1440) * 4) / 4 : 0;
   const trenes = useMemo(() => trenesGeo(red && modo === 'juego' ? posicionesTrenes(red, infos, minDia) : []), [red, infos, minDia, modo]);
 
@@ -127,6 +128,7 @@ export default function App() {
   // ---- Acciones ----
   const abrir = (p) => {
     setPanel(p);
+    if (p !== 'demanda') setZonaSel(null);
     if (p !== 'linea') setBorrador(null);
     if (p !== 'estacion') setEstacionSel(null);
   };
@@ -145,6 +147,10 @@ export default function App() {
     if (modo !== 'juego' || !S) return;
     const b = 14;
     const caja = [[e.point.x - b, e.point.y - b], [e.point.x + b, e.point.y + b]];
+    if (panel === 'demanda') {
+      const z = map.queryRenderedFeatures(e.point, { layers: ['ru-zonas'] });
+      return setZonaSel(z.length ? z[0].properties.i : null);
+    }
     const enEst = map.queryRenderedFeatures(caja, { layers: ['ru-estaciones'] });
     const estId = enEst.length ? enEst[0].properties.id : null;
     const enReal = estId == null && panel === 'linea' ? map.queryRenderedFeatures(caja, { layers: ['ru-ferro-est'] }) : [];
@@ -294,7 +300,7 @@ export default function App() {
   if (modo === 'juego' && S && asig) {
     if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onModo={(m) => setBorrador({ ...borrador, modo: m })} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onCerrar={() => abrir(null)} onConstruir={construir} />;
     if (panel === 'lineas') contenidoPanel = <PanelLineas S={S} asig={asig} costes={costes} infos={infos} onTrenes={trenesLinea} onNueva={() => empezarLinea()} onCerrar={() => abrir(null)} />;
-    if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} top={topFlujos} onCerrar={() => abrir(null)} />;
+    if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} metrica={metrica} onMetrica={setMetrica} leyenda={capaDemanda.leyenda} zonaSel={zonaSel} onCerrarZona={() => setZonaSel(null)} onCerrar={() => abrir(null)} />;
     if (panel === 'finanzas') contenidoPanel = <PanelFinanzas S={S} asig={asig} costes={costes} onCerrar={() => abrir(null)} />;
     if (panel === 'estacion') contenidoPanel = <PanelEstacion S={S} asig={asig} estacionId={estacionSel} onDesde={() => empezarLinea(estacionSel)} onCerrar={() => abrir(null)} />;
   }

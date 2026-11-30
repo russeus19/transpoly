@@ -11,23 +11,56 @@ const poligono = (ring, properties = {}) => ({ type: 'Feature', properties, geom
 
 export const vacio = FC([]);
 
-export function zonasGeo(prep) {
-  const max = Math.max(1, ...prep.zonas.map((z) => z.generados));
-  // Con datos MITMA se usan los polígonos reales; si no, círculos de área equivalente.
-  if (prep.geo) {
-    return FC(prep.geo.features.map((f) => {
-      const z = prep.zonas[f.properties.i];
-      return { ...f, properties: { nombre: z.nombre, viajes: Math.round(z.generados), t: Math.sqrt(z.generados / max) } };
-    }));
+// ---- Capas de demanda ----
+export const METRICAS = {
+  poblacion: { nombre: 'Población', titulo: 'Densidad de población', unidad: 'hab/km²', colores: ['#f1eef6', '#bdc9e1', '#74a9cf', '#2b8cbe', '#045a8d'] },
+  coche: { nombre: 'Coche', titulo: 'Viajes en coche', unidad: '%', colores: ['#fef0d9', '#fdcc8a', '#fc8d59', '#e34a33', '#b30000'] },
+  tp: { nombre: 'T. público', titulo: 'Viajes en bus, metro o tren', unidad: '%', colores: ['#edf8e9', '#bae4b3', '#74c476', '#31a354', '#006d2c'] },
+  viajes: { nombre: 'Viajes', titulo: 'Viajes mecanizados que salen al día', unidad: 'viajes', colores: ['#f2f0f7', '#cbc9e2', '#9e9ac8', '#756bb1', '#54278f'] },
+  sinservir: { nombre: 'Sin servir', titulo: 'Viajes que salen de zonas sin estación cerca', unidad: 'viajes', colores: ['#ffffd4', '#fed98e', '#fe9929', '#d95f0e', '#993404'] },
+};
+
+export function valorMetrica(prep, asig, metrica, i) {
+  const z = prep.zonas[i];
+  switch (metrica) {
+    case 'poblacion': return z.pob / Math.max(z.area, 0.01);
+    case 'coche': return z.reparto ? z.reparto.coche * 100 : 0;
+    case 'tp': return z.reparto ? (z.reparto.bus + z.reparto.metro + z.reparto.tren) * 100 : 0;
+    case 'viajes': return z.generados;
+    case 'sinservir': return z.generados * (1 - Math.min(1, (asig && asig.captacion[i]) || 0));
+    default: return 0;
   }
-  return FC(prep.zonas.map((z) => poligono(circuloPoligono(z.c, z.r), { nombre: z.nombre, viajes: Math.round(z.generados), t: Math.sqrt(z.generados / max) })));
 }
 
-export function flujosGeo(prep, n = 160) {
-  const top = [...prep.pares].sort((a, b) => b.dia - a.dia).slice(0, n);
-  return FC(top.map((p) => linea([prep.zonas[p.o].c, prep.zonas[p.d].c], {
-    viajes: Math.round(p.dia), ancho: Math.max(1, Math.sqrt(p.dia) / 28),
-  })));
+// Zonas coloreadas por quintiles de la métrica elegida, con su leyenda.
+export function zonasGeo(prep, asig, metrica) {
+  const def = METRICAS[metrica];
+  const vals = prep.zonas.map((_, i) => valorMetrica(prep, asig, metrica, i));
+  const orden = [...vals].sort((a, b) => a - b);
+  const cortes = [0.2, 0.4, 0.6, 0.8].map((q) => orden[Math.floor(q * (orden.length - 1))]);
+  const clase = (v) => cortes.filter((c) => v > c).length;
+  const feats = prep.geo
+    ? prep.geo.features.map((f) => ({ ...f, properties: { i: f.properties.i, color: def.colores[clase(vals[f.properties.i])] } }))
+    : prep.zonas.map((z, i) => poligono(circuloPoligono(z.c, z.r), { i, color: def.colores[clase(vals[i])] }));
+  const limites = [orden[0], ...cortes, orden[orden.length - 1]];
+  const leyenda = def.colores.map((color, k) => ({ color, desde: limites[k], hasta: limites[k + 1] }));
+  return { geo: FC(feats), leyenda };
+}
+
+// Zona seleccionada: su contorno y sus principales destinos.
+export function seleccionGeo(prep, i, n = 5) {
+  if (i == null) return { zonaSel: vacio, destinos: vacio, destinosPts: vacio };
+  const z = prep.zonas[i];
+  const top = (prep.porOrigen[i] || []).slice(0, n);
+  const max = Math.max(1, ...top.map((p) => p.dia));
+  const contorno = prep.geo
+    ? prep.geo.features.filter((f) => f.properties.i === i)
+    : [poligono(circuloPoligono(z.c, z.r))];
+  return {
+    zonaSel: FC(contorno),
+    destinos: FC(top.map((p) => linea([z.c, prep.zonas[p.d].c], { ancho: 2 + 6 * (p.dia / max) }))),
+    destinosPts: FC(top.map((p) => punto(prep.zonas[p.d].c, { nombre: `${prep.zonas[p.d].nombre} · ${Math.round(p.dia).toLocaleString('es-ES')}` }))),
+  };
 }
 
 function trazadoLinea(l, est, vias) {

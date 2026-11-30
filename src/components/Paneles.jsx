@@ -1,6 +1,7 @@
 import { ECONOMIA, OPERACION, DEMANDA } from '../config/economia.js';
 import { mapaEstaciones, presupuestoBorrador } from '../sim/red.js';
 import { eur, num, signo, fechaTxt } from '../juego/partida.js';
+import { METRICAS } from '../juego/geojson.js';
 
 function Cabecera({ titulo, onCerrar }) {
   return (
@@ -152,20 +153,68 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onCerra
   );
 }
 
-export function PanelDemanda({ prep, asig, top, onCerrar }) {
+const NOMBRES_MODO = { coche: 'Coche', bus: 'Bus', metro: 'Metro', tren: 'Tren', pie: 'A pie/bici' };
+const COLORES_MODO = { coche: '#e34a33', bus: '#2b8cbe', metro: '#7b3f98', tren: '#31a354', pie: '#b8b2a7' };
+
+function BarraModal({ reparto }) {
+  if (!reparto) return null;
+  const modos = Object.keys(NOMBRES_MODO);
+  return (
+    <>
+      <div className="modal">{modos.map((m) => <i key={m} style={{ width: `${reparto[m] * 100}%`, background: COLORES_MODO[m] }} />)}</div>
+      <div className="modal-ley">{modos.map((m) => (
+        <span key={m}><b style={{ background: COLORES_MODO[m] }} />{NOMBRES_MODO[m]} {Math.round(reparto[m] * 100)} %</span>
+      ))}</div>
+    </>
+  );
+}
+
+const fmtLey = (v, unidad) => (unidad === '%' ? `${Math.round(v)} %` : v >= 10000 ? `${Math.round(v / 1000)} mil` : num(v));
+
+export function PanelDemanda({ prep, asig, metrica, onMetrica, leyenda, zonaSel, onCerrarZona, onCerrar }) {
+  const def = METRICAS[metrica];
+  const z = zonaSel != null ? prep.zonas[zonaSel] : null;
+  const pobTotal = prep.zonas.reduce((s, x) => s + (x.pob || 0), 0);
   return (
     <>
       <Cabecera titulo="Demanda" onCerrar={onCerrar} />
-      <div className="legend"><span>Menos viajes</span><i /><span>Más</span></div>
-      <div className="grid">
-        <Stat t="Viajes/día entre zonas" v={num(prep.viajesDia)} />
-        <Stat t="A tu alcance" v={num(asig.potencialDia)} />
+      <div className="chips" role="group" aria-label="Capa">
+        {Object.entries(METRICAS).map(([k, m]) => (
+          <button key={k} className={metrica === k ? 'on' : ''} onClick={() => onMetrica(k)}>{m.nombre}</button>
+        ))}
       </div>
-      <p className="hint" style={{ margin: 0 }}>Mayores flujos (viajes/día, todos los modos)</p>
-      <ul className="flows">{top.map((p, i) => (
-        <li key={i}><span>{prep.zonas[p.o].nombre} → {prep.zonas[p.d].nombre}</span><span className="num">{num(p.dia)}</span></li>
-      ))}</ul>
-      <p className="note">{prep.fuente}{prep.real ? '' : '. Los datos MITMA reales sustituirán esta estimación.'}</p>
+      <p className="hint" style={{ margin: '6px 0 4px' }}>{def.titulo}</p>
+      <div className="leyenda">{leyenda.map((l, i) => (
+        <span key={i}><b style={{ background: l.color }} />{fmtLey(l.hasta, def.unidad)}</span>
+      ))}</div>
+      {z ? (
+        <div className="card ficha">
+          <div className="sh"><h3>{z.nombre}</h3><button className="x" onClick={onCerrarZona} aria-label="Cerrar ficha">×</button></div>
+          <p className="hint" style={{ margin: 0 }}>{z.tipo === 'barrio' ? `Barrio de ${z.distrito}` : 'Municipio'}</p>
+          <div className="grid">
+            <Stat t="Población" v={num(z.pob || 0)} />
+            <Stat t="Densidad" v={`${num((z.pob || 0) / Math.max(z.area, 0.01))} hab/km²`} />
+            <Stat t="Viajes que salen/día" v={num(z.generados)} />
+            <Stat t="Cerca de tus estaciones" v={`${Math.round(Math.min(1, asig.captacion[zonaSel] || 0) * 100)} %`} />
+          </div>
+          <p className="hint" style={{ margin: '4px 0' }}>Cómo se mueven hoy (EDM2018)</p>
+          <BarraModal reparto={z.reparto} />
+          <p className="hint" style={{ margin: '10px 0 0' }}>Adónde van (viajes/día)</p>
+          <ul className="flows">{(prep.porOrigen[zonaSel] || []).slice(0, 5).map((p, i) => (
+            <li key={i}><span>{prep.zonas[p.d].nombre}</span><span className="num">{num(p.dia)}</span></li>
+          ))}</ul>
+        </div>
+      ) : (
+        <>
+          <div className="grid">
+            <Stat t="Población" v={num(pobTotal)} />
+            <Stat t="Viajes entre zonas/día" v={num(prep.viajesDia)} />
+          </div>
+          {prep.repartoRegional && <><p className="hint" style={{ margin: '4px 0' }}>Reparto de todos los viajes de la región</p><BarraModal reparto={prep.repartoRegional} /></>}
+          <p className="hint" style={{ marginTop: 10 }}>Toca una zona del mapa para ver su ficha y adónde viaja su gente.</p>
+        </>
+      )}
+      <p className="note">{prep.fuente}.</p>
     </>
   );
 }

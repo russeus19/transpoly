@@ -6,7 +6,7 @@ import { vacio } from '../juego/geojson.js';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 const ROJO = '#e2001a';
 
-const FUENTES = ['zonas', 'flujos', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'pasos', 'estaciones', 'puntos', 'trenes'];
+const FUENTES = ['zonas', 'zonaSel', 'destinos', 'destinosPts', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'pasos', 'estaciones', 'puntos', 'trenes'];
 const MARRON = '#6b5d4f';
 // Comunidad de Madrid y alrededores (el resto del mundo, más adelante).
 export const LIMITES = [[-4.95, 39.6], [-2.7, 41.45]];
@@ -43,7 +43,11 @@ function prepararCapas(map) {
   // Bajo los edificios: demanda y áreas de captación.
   map.addLayer({
     id: 'ru-zonas', type: 'fill', source: 'ru-zonas', layout: { visibility: 'none' },
-    paint: { 'fill-color': ['interpolate', ['linear'], ['get', 't'], 0, '#f3e9c8', 0.5, '#7fb3e3', 1, '#1f4fb0'], 'fill-opacity': 0.45, 'fill-outline-color': '#ffffff' },
+    paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.62 },
+  }, primerEdificio);
+  map.addLayer({
+    id: 'ru-zonas-borde', type: 'line', source: 'ru-zonas', layout: { visibility: 'none' },
+    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.4, 14, 1.5], 'line-opacity': 0.9 },
   }, primerEdificio);
   map.addLayer({
     id: 'ru-ferro', type: 'line', source: 'ru-ferro', layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -56,8 +60,20 @@ function prepararCapas(map) {
 
   // Encima de todo: flujos, red, estaciones y trenes.
   map.addLayer({
-    id: 'ru-flujos', type: 'line', source: 'ru-flujos', layout: { visibility: 'none', 'line-cap': 'round' },
-    paint: { 'line-color': '#1f4fb0', 'line-opacity': 0.55, 'line-width': ['get', 'ancho'] },
+    id: 'ru-zona-sel', type: 'line', source: 'ru-zonaSel', layout: { visibility: 'none', 'line-join': 'round' },
+    paint: { 'line-color': '#1d2430', 'line-width': 3 },
+  });
+  map.addLayer({
+    id: 'ru-destinos', type: 'line', source: 'ru-destinos', layout: { visibility: 'none', 'line-cap': 'round' },
+    paint: { 'line-color': '#1d2430', 'line-opacity': 0.75, 'line-width': ['get', 'ancho'] },
+  });
+  map.addLayer({
+    id: 'ru-destinos-pts', type: 'circle', source: 'ru-destinosPts', layout: { visibility: 'none' },
+    paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-stroke-color': '#1d2430', 'circle-stroke-width': 2.5 },
+  });
+  map.addLayer({
+    id: 'ru-destinos-nombres', type: 'symbol', source: 'ru-destinosPts', layout: { visibility: 'none', 'text-field': ['get', 'nombre'], 'text-font': fuente, 'text-size': 12, 'text-offset': [0, -1.2], 'text-anchor': 'bottom', 'text-optional': true },
+    paint: { 'text-color': '#1d2430', 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
   });
   map.addLayer({ id: 'ru-vias', type: 'line', source: 'ru-vias', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4a4a52', 'line-opacity': ['match', ['get', 'tipo'], 'tunel', 0.35, 1], 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 4, 15, 11] } });
   map.addLayer({ id: 'ru-lineas', type: 'line', source: 'ru-lineas', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 15, 7] } });
@@ -177,7 +193,7 @@ export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, 
   useEffect(() => {
     const map = mapRef.current;
     const aplicar = () => {
-      for (const id of ['ru-zonas', 'ru-flujos']) map.setLayoutProperty(id, 'visibility', demanda ? 'visible' : 'none');
+      for (const id of ['ru-zonas', 'ru-zonas-borde', 'ru-zona-sel', 'ru-destinos', 'ru-destinos-pts', 'ru-destinos-nombres']) map.setLayoutProperty(id, 'visibility', demanda ? 'visible' : 'none');
     };
     if (listo.current) aplicar();
     else map?.once('load', aplicar);

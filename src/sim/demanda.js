@@ -29,13 +29,24 @@ export function tarifa(km) {
 const esPunta = new Array(HORAS).fill(false);
 for (const h of DEMANDA.horasPunta) esPunta[h] = true;
 
+// Propensión al transporte público de una zona: parte de sus viajes mecanizados
+// que hoy se hacen en bus, metro o tren (EDM2018).
+export function cuotaTPZona(reparto) {
+  if (!reparto) return null;
+  const mec = 1 - reparto.pie;
+  return mec > 0 ? (reparto.bus + reparto.metro + reparto.tren) / mec : null;
+}
+
 // Precalcula lo que no depende de la red.
 export function prepararCiudad(ciudad) {
   const zonas = ciudad.zonas.map((z) => ({
     ...z,
     r: Math.sqrt(Math.max(z.area, 0.05) / Math.PI),
     generados: 0,
+    atraidos: 0,
+    cuotaTP: cuotaTPZona(z.reparto),
   }));
+  const tpRegional = cuotaTPZona(ciudad.repartoRegional);
   const pares = [];
   let total = 0;
   for (const [o, d, h] of ciudad.od) {
@@ -43,15 +54,26 @@ export function prepararCiudad(ciudad) {
     let dia = 0;
     for (let i = 0; i < HORAS; i++) dia += h[i];
     zonas[o].generados += dia;
+    zonas[d].atraidos += dia;
     total += dia;
     if (dKm < DEMANDA.distMinViajeKm) continue;
+    // Calibración con el reparto modal real: donde hoy se usa más el transporte
+    // público es más fácil captar viajeros; donde domina el coche, más difícil.
+    let factorTP = 1;
+    if (tpRegional && zonas[o].cuotaTP != null && zonas[d].cuotaTP != null) {
+      factorTP = Math.max(0.3, Math.min(2, (zonas[o].cuotaTP + zonas[d].cuotaTP) / 2 / tpRegional));
+    }
     pares.push({
-      o, d, h, dia, dKm,
+      o, d, h, dia, dKm, factorTP,
       cocheValle: tiempoCoche(dKm, false),
       cochePunta: tiempoCoche(dKm, true),
     });
   }
-  return { ...ciudad, zonas, pares, viajesDia: total };
+  // Destinos principales de cada zona (para la ficha de demanda)
+  const porOrigen = zonas.map(() => []);
+  for (const p of pares) porOrigen[p.o].push(p);
+  for (const l of porOrigen) l.sort((a, b) => b.dia - a.dia);
+  return { ...ciudad, zonas, pares, porOrigen, viajesDia: total, tpRegional };
 }
 
 // Fracción de cada zona servida por cada estación, andando o con alimentación.
@@ -234,8 +256,9 @@ export function asignar(prep, red) {
         if (!Number.isFinite(tt)) continue;
         const w = ea.w * eb.w;
         const total = ea.acc + tt + eb.acc;
-        const sv = cuotaTransporte(total, p.cocheValle) * w;
-        const sp = cuotaTransporte(total, p.cochePunta) * w;
+        const f = p.factorTP || 1;
+        const sv = Math.min(DEMANDA.cuotaMax, cuotaTransporte(total, p.cocheValle) * f) * w;
+        const sp = Math.min(DEMANDA.cuotaMax, cuotaTransporte(total, p.cochePunta) * f) * w;
         const off = (ea.s * n + eb.s) * HORAS;
         for (let h = hIni; h < hFin; h++) {
           const v = p.h[h];
