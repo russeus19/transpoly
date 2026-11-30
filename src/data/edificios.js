@@ -1,7 +1,9 @@
-// ¿Cuántos edificios atraviesa un tramo de vía nueva? Consulta a OpenStreetMap
-// (Overpass) sobre una franja estrecha a lo largo del tramo.
+// ¿Cuántos edificios atraviesa un tramo de vía nueva? Se calcula en local con los
+// edificios de las teselas del mapa; si no se pueden descargar, se pregunta a
+// OpenStreetMap (Overpass) sobre una franja estrecha a lo largo del tramo.
 
 import { consultarOverpass } from './overpass.js';
+import { edificiosTramo, edificiosTramoSiCache, edificiosPunto } from './edificiosTeselas.js';
 
 export const MEDIO_ANCHO_M = 8; // plataforma de vía doble ≈ 16 m
 const cache = new Map();
@@ -38,7 +40,26 @@ export function contarRespuesta(json) {
 
 export const RADIO_ESTACION_M = 20; // huella mínima de una estación en superficie
 
-// Edificios que atraviesa un trazado (lista de [lon, lat]).
+// Edificios que atraviesa un trazado: { n, trozos } (trozos del trazado que chocan).
+export async function edificiosEnTramo(geom) {
+  try {
+    return await edificiosTramo(geom, MEDIO_ANCHO_M);
+  } catch {
+    return { n: await contarEdificios(geom), trozos: null };
+  }
+}
+// Igual, pero solo si las teselas ya están descargadas (instantáneo); si no, null.
+export const edificiosEnTramoYa = (geom) => edificiosTramoSiCache(geom, MEDIO_ANCHO_M);
+
+export async function edificiosEnEstacion(p) {
+  try {
+    return await edificiosPunto(p, RADIO_ESTACION_M);
+  } catch {
+    return contarEdificiosPunto(p);
+  }
+}
+
+// Overpass (respaldo): edificios que atraviesa un trazado (lista de [lon, lat]).
 export function contarEdificios(geom) {
   const clave = geom.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join('|');
   const poly = franja(geom).map(([la, lo]) => `${la.toFixed(6)} ${lo.toFixed(6)}`).join(' ');

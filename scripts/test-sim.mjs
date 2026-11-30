@@ -440,3 +440,62 @@ console.log('OK edificios');
   assert.deepEqual(velocidadesGeom(g, r.vias[0].geom), [80, 160], 'partidas antiguas');
   console.log('OK velocidades por tramo');
 }
+
+// Edificios desde teselas vectoriales (MVT)
+{
+  const T = await import('../src/data/edificiosTeselas.js');
+  // Codificador mínimo de MVT para la prueba
+  const vi = (n) => { const o = []; while (n > 127) { o.push((n & 127) | 128); n = Math.floor(n / 128); } o.push(n); return o; };
+  const ld = (campo, bytes) => [...vi(campo * 8 + 2), ...vi(bytes.length), ...bytes];
+  const zz = (n) => (n < 0 ? -2 * n - 1 : 2 * n);
+  const [tx, ty] = T.teselaDe(-3.70, 40.42);
+  const N = 2 ** T.Z, ext = 4096;
+  const px = (lon, lat) => {
+    const x = ((lon + 180) / 360) * N - tx;
+    const r = (lat * Math.PI) / 180;
+    const y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * N - ty;
+    return [Math.round(x * ext), Math.round(y * ext)];
+  };
+  const cuadrado = (lon, lat, m) => {
+    const d = m / 111320 / Math.cos((lat * Math.PI) / 180), e = m / 110574;
+    return [[lon - d, lat - e], [lon + d, lat - e], [lon + d, lat + e], [lon - d, lat + e]].map(([a, b]) => px(a, b));
+  };
+  const geomPoly = (anillos) => {
+    const g = []; let cx = 0, cy = 0;
+    for (const r of anillos) {
+      g.push(1 + 8); g.push(zz(r[0][0] - cx), zz(r[0][1] - cy)); [cx, cy] = r[0];
+      g.push(2 + 8 * (r.length - 1));
+      for (const p of r.slice(1)) { g.push(zz(p[0] - cx), zz(p[1] - cy)); [cx, cy] = p; }
+      g.push(7 + 8);
+    }
+    return g;
+  };
+  const feat = (anillos) => ld(2, [...vi(3 * 8), ...vi(3), ...ld(4, geomPoly(anillos).flatMap(vi))]);
+  const nombre = [...new TextEncoder().encode('building')];
+  // Edificio de 30 m en (-3.700, 40.420) y otro con patio grande (anillo interior) en (-3.690, 40.420)
+  const patio = [cuadrado(-3.69, 40.42, 60), cuadrado(-3.69, 40.42, 45).reverse()];
+  const capa = ld(3, [...ld(1, nombre), ...feat([cuadrado(-3.70, 40.42, 15)]), ...feat(patio), ...vi(5 * 8), ...vi(ext)]);
+  const otra = ld(3, [...ld(1, [...new TextEncoder().encode('water')]), ...feat([cuadrado(-3.695, 40.42, 30)])]);
+  const buf = new Uint8Array([...otra, ...capa]).buffer;
+  const eds = T.edificiosDeTesela(buf, T.Z, tx, ty);
+  assert.equal(eds.length, 2, 'solo la capa building');
+  assert.ok(Math.abs(eds[0].caja[0] - (-3.70 - 15 / 111320 / Math.cos(40.42 * Math.PI / 180))) < 1e-5);
+  globalThis.fetch = async (url) => ({ ok: true, arrayBuffer: async () => (url.includes(`/${tx}/${ty}`) ? buf : new Uint8Array([]).buffer) });
+  T.fijarPlantilla('https://x/{z}/{x}/{y}.pbf');
+  const r1 = await T.edificiosTramo([[-3.705, 40.42], [-3.6955, 40.42]], 8);
+  assert.equal(r1.n, 1, 'atraviesa el primero');
+  assert.equal(r1.trozos.length, 1);
+  const largo = distKm(r1.trozos[0][0], r1.trozos[0].at(-1)) * 1000;
+  assert.ok(largo < 120 && largo > 30, `trozo marcado ${largo.toFixed(0)} m`);
+  assert.equal((await T.edificiosTramo([[-3.705, 40.4206], [-3.6955, 40.4206]], 8)).n, 0, 'pasa a 52 m del borde');
+  assert.equal((await T.edificiosTramo([[-3.705, 40.42025], [-3.6955, 40.42025]], 8)).n, 0, 'a 13 m del borde no choca');
+  assert.equal((await T.edificiosTramo([[-3.705, 40.4202], [-3.6955, 40.4202]], 8)).n, 1, 'roza: a 7 m del borde');
+  // Por el patio sin tocar el edificio; y cruzándolo
+  assert.equal((await T.edificiosTramo([[-3.6902, 40.4198], [-3.6898, 40.4202]], 8)).n, 0, 'dentro del patio');
+  assert.equal((await T.edificiosTramo([[-3.692, 40.42], [-3.688, 40.42]], 8)).n, 1, 'cruza el edificio con patio');
+  assert.equal(await T.edificiosPunto([-3.70, 40.4201], 20), 1);
+  assert.equal(await T.edificiosPunto([-3.70, 40.4215], 20), 0);
+  assert.ok(T.edificiosTramoSiCache([[-3.705, 40.42], [-3.6955, 40.42]], 8).n === 1, 'síncrono con caché');
+  assert.equal(T.edificiosTramoSiCache([[-3.5, 40.6], [-3.49, 40.6]], 8), null, 'sin caché → null');
+  console.log('OK edificios por teselas');
+}

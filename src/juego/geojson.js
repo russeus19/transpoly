@@ -139,7 +139,10 @@ export function borradorGeo(red, borrador) {
   for (let i = 0; i + 1 < pts.length; i++) {
     const t = borrador.tramos && borrador.tramos[i];
     const estado = !t ? 'nueva' : t.existente ? 'existente' : t.tunel || borrador.tipoVia === 'tunel' ? 'tunel' : t.edificios > 0 ? 'choque' : 'nueva';
-    if (t && t.existente && t.niveles) {
+    if (estado === 'choque' && t.choques && t.choques.length) {
+      tramos.push(linea(t.geom, { existente: false, estado: 'nueva' }));
+      for (const c of t.choques) tramos.push(linea(c, { existente: false, estado: 'choque' }));
+    } else if (t && t.existente && t.niveles) {
       for (const tr of trozosPorTunel([t])) tramos.push(linea(tr.coords, { existente: true, estado, tunel: tr.tunel }));
     } else tramos.push(linea(t ? t.geom : [pts[i], pts[i + 1]], { existente: estado === 'existente', estado }));
   }

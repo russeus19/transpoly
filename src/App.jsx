@@ -5,7 +5,7 @@ import { CIUDADES, ciudadPorId } from './config/cities.js';
 import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm } from './sim/geo.js';
 import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
-import { contarEdificios, contarEdificiosPunto } from './data/edificios.js';
+import { edificiosEnTramo, edificiosEnTramoYa, edificiosEnEstacion } from './data/edificios.js';
 import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
@@ -234,7 +234,9 @@ export default function App() {
     const via = prev.id != null && p.id != null ? mapaVias(S.red).get(viaKey(prev.id, p.id)) : null;
     if (via) return { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente', minMarcha: via.minMarcha };
     const t = pasos.length ? tramoConPasos(posDe(prev), pasos, posDe(p)) : calcularTramo(ferro.g, posDe(prev), posDe(p));
-    return t.existente ? t : { ...t, comprobando: true };
+    if (t.existente) return t;
+    const ya = edificiosEnTramoYa(t.geom);
+    return ya ? { ...t, edificios: ya.n, choques: ya.trozos } : { ...t, comprobando: true };
   };
   // Quita una parada del borrador; si está en medio, une sus vecinas con un tramo nuevo.
   const quitarPunto = (i) => {
@@ -263,7 +265,11 @@ export default function App() {
     const pasos = b.puntos[i + 1].pasos || [];
     const t = tramoConPasos(posDe(b.puntos[i]), pasos, posDe(b.puntos[i + 1]));
     const tramos = [...b.tramos];
-    tramos[i] = { ...t, comprobando: true, porComprobar: true, ...(b.tramos[i]?.tunel ? { tunel: true } : {}) };
+    const tunel = b.tramos[i]?.tunel;
+    const ya = edificiosEnTramoYa(t.geom); // instantáneo si el mapa de la zona ya está descargado
+    tramos[i] = ya
+      ? { ...t, edificios: ya.n, choques: ya.trozos, ...(tunel && ya.n > 0 ? { tunel: true } : {}) }
+      : { ...t, comprobando: true, porComprobar: true, ...(tunel ? { tunel: true } : {}) };
     return { ...b, tramos };
   };
   const conPasos = (b, i, f) => {
@@ -328,8 +334,8 @@ export default function App() {
     return { ...b, tramos };
   });
   const comprobarEdificios = (i, t) => {
-    contarEdificios(t.geom)
-      .then((n) => actualizarTramo(i, t, { comprobando: false, edificios: n, tunel: n > 0 ? t.tunel : false }))
+    edificiosEnTramo(t.geom)
+      .then(({ n, trozos }) => actualizarTramo(i, t, { comprobando: false, edificios: n, choques: trozos, tunel: n > 0 ? t.tunel : false }))
       .catch(() => actualizarTramo(i, t, { comprobando: false, errorEdificios: true }));
   };
   const actualizarPunto = (i, p, cambios) => setBorrador((b) => {
@@ -339,7 +345,7 @@ export default function App() {
     return { ...b, puntos };
   });
   const comprobarEstacion = (i, p) => {
-    contarEdificiosPunto(p.pos)
+    edificiosEnEstacion(p.pos)
       .then((n) => actualizarPunto(i, p, { comprobando: false, edificios: n, subterranea: n > 0 ? p.subterranea : false }))
       .catch(() => actualizarPunto(i, p, { comprobando: false, errorEdificios: true }));
   };
