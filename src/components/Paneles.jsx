@@ -158,8 +158,8 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTraza
           <div className="card" key={l.id}>
             <div className="lh">
               <span className="badge" style={{ background: l.color }}>{l.nombre}</span>
-              <p>{est.get(l.estaciones[0]).nombre} – {est.get(l.estaciones[l.estaciones.length - 1]).nombre}<br />
-                {l.estaciones.filter((id) => !est.get(id).desvio).length} estaciones · {inf.kmTotal.toFixed(1)} km · {Math.round(inf.minIda)} min</p>
+              <p>{est.get(l.paradas[0]).nombre} – {est.get(l.paradas[l.paradas.length - 1]).nombre}<br />
+                {l.paradas.length} estaciones · {inf.kmTotal.toFixed(1)} km · {Math.round(inf.minIda)} min</p>
             </div>
             <div className="grid">
               <Stat t="Viajeros/día" v={num(r.viajeros)} />
@@ -167,7 +167,8 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTraza
               <Stat t="Ingresos/día" v={eur(r.ingresos)} />
               <Stat t="Operación/día" v={eur(c)} />
             </div>
-            <ListaTramos tramos={inf.tramos} nombre={(k) => est.get(l.estaciones[k]).nombre} />
+            <ListaTramos tramos={inf.tramos} nombre={(k) => est.get(l.paradas[k]).nombre} />
+            {inf.sinRuta && <p className="warn">No hay vía que una todas sus paradas: la línea no circula.</p>}
             <small className="hint">Ocupación en hora punta: {Math.round(r.ocupacionMax * 100)} %</small>
             <div className="meter"><i style={{ width: `${Math.min(1, r.ocupacionMax) * 100}%`, background: occColor }} /></div>
             {r.perdidos > 300 && <p className="warn">{num(r.perdidos)} viajeros/día no caben en los trenes.</p>}
@@ -314,7 +315,7 @@ export function PanelFinanzas({ S, asig, costes, onCerrar }) {
 export function PanelEstacion({ S, asig, estacionId, onDesde, onCerrar }) {
   const e = S.red.estaciones.find((x) => x.id === estacionId);
   if (!e) return null;
-  const lineas = S.red.lineas.filter((l) => l.estaciones.includes(e.id));
+  const lineas = S.red.lineas.filter((l) => (e.desvio ? (l.ruta || []) : l.paradas).includes(e.id));
   const r = asig.estaciones[e.id] || { subidas: 0 };
   if (e.desvio) {
     return (

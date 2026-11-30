@@ -1,5 +1,5 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
-import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia } from '../sim/red.js';
+import { mapaEstaciones, mapaVias, geomVia, viaKey, nivelesVia, rutaLinea } from '../sim/red.js';
 import { circuloPoligono, puntoYRumbo, rectangulo } from '../sim/geo.js';
 import { DEMANDA } from '../config/economia.js';
 
@@ -83,10 +83,12 @@ export function trozosPorTunel(tramos) {
   return trozos;
 }
 
-function tramosLinea(l, est, vias) {
+function tramosLinea(red, l, est, vias) {
   const tramos = [];
-  for (let i = 1; i < l.estaciones.length; i++) {
-    const a = l.estaciones[i - 1], b = l.estaciones[i];
+  const ruta = rutaLinea(red, l);
+  if (!ruta) return tramos;
+  for (let i = 1; i < ruta.length; i++) {
+    const a = ruta[i - 1], b = ruta[i];
     const v = vias.get(viaKey(a, b));
     tramos.push(v ? { geom: geomVia(v, a, est), niveles: nivelesVia(v, a) } : { geom: [est.get(a).pos, est.get(b).pos] });
   }
@@ -99,7 +101,7 @@ export function redGeo(red) {
   return {
     vias: FC(red.vias.flatMap((v) => trozosPorTunel([{ geom: geomVia(v, v.a, est), niveles: nivelesVia(v, v.a) }])
       .map((t) => linea(t.coords, { tipo: v.tipo, tunel: t.tunel })))),
-    lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(tramosLinea(l, est, vias))
+    lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(tramosLinea(red, l, est, vias))
       .map((t) => linea(t.coords, { id: l.id, color: l.color, nombre: l.nombre, tunel: t.tunel })))),
     estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.desvio ? '' : e.nombre, sub: !!e.subterranea, desvio: !!e.desvio }))),
   };

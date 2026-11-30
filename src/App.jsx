@@ -4,7 +4,7 @@ import { PanelLinea, PanelLineas, PanelDemanda, PanelFinanzas, PanelEstacion } f
 import { CIUDADES, ciudadPorId } from './config/cities.js';
 import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm, longitudKm } from './sim/geo.js';
-import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
+import { construirLinea, migrarRed, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos, esDesvio, viaCercana, viaEnPunto, tramoHastaDesvio, proyectar, partirGeom, borradorDeLinea, invertirBorrador, cerrarLinea, editarLinea } from './sim/red.js';
 import { edificiosEnTramo, edificiosEnTramoYa, edificiosEnEstacion } from './data/edificios.js';
 import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, nivelesGeom, velocidadesGeom, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
@@ -166,8 +166,12 @@ export default function App() {
     else abrir(panel === id ? null : id);
   };
 
+  // Último borrador (también entre dos toques muy seguidos, antes de que React repinte).
+  const borradorVivo = useRef(null);
+  borradorVivo.current = borrador;
   const onTap = useCallback((e, map) => {
     if (modo !== 'juego' || !S) return;
+    const borrador = borradorVivo.current;
     const b = 14;
     const caja = [[e.point.x - b, e.point.y - b], [e.point.x + b, e.point.y + b]];
     if (panel === 'demanda') {
@@ -193,7 +197,9 @@ export default function App() {
         }
         const nueva = p.id == null && !p.real && !p.desvio;
         if (nueva) puntos[puntos.length - 1] = { ...p, comprobando: true };
-        setBorrador({ ...borrador, ...(p.desvio ? { modo: 'estacion' } : {}), puntos, tramos, pendientes: [] });
+        const nuevo = { ...borrador, ...(p.desvio ? { modo: 'estacion' } : {}), puntos, tramos, pendientes: [] };
+        borradorVivo.current = nuevo;
+        setBorrador(nuevo);
         if (pendiente) comprobarEdificios(...pendiente);
         if (nueva) comprobarEstacion(puntos.length - 1, puntos[puntos.length - 1]);
       };
@@ -431,7 +437,7 @@ export default function App() {
   };
 
   const empezar = (guardada) => {
-    setS(guardada || partidaNueva(ciudadId));
+    setS(guardada ? { ...guardada, red: migrarRed(guardada.red) } : partidaNueva(ciudadId));
     setModo('juego');
     setPanel(null);
     if (!guardada) setTimeout(() => aviso('Pulsa «Demanda» para ver hacia dónde viaja la gente'), 2500);

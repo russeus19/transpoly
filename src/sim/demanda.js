@@ -153,24 +153,23 @@ function construirGrafo(red, infos, idx) {
   red.lineas.forEach((l, L) => {
     base.push(nodos);
     const info = infos[L];
-    for (let k = 0; k < l.estaciones.length; k++) adj.push([]);
-    if (l.trenes <= 0) { nodos += l.estaciones.length; return; }
+    const P = l.paradas;
+    for (let k = 0; k < P.length; k++) adj.push([]);
+    if (l.trenes <= 0 || info.sinRuta) { nodos += P.length; return; }
     const espera = Math.min(info.intervalo / 2, OPERACION.esperaMaxMin);
-    for (let k = 0; k < l.estaciones.length; k++) {
-      const s = idx.get(l.estaciones[k]);
+    for (let k = 0; k < P.length; k++) {
+      const s = idx.get(P[k]);
       const nodo = nodos + k;
-      if (!red.estaciones[s].desvio) { // en un desvío no se sube, ni se baja, ni se transborda
-        adj[s].push({ to: nodo, c: espera, km: 0 });
-        adj[nodo].push({ to: s, c: OPERACION.transbordoMin, km: 0 });
-      }
-      if (k + 1 < l.estaciones.length) {
+      adj[s].push({ to: nodo, c: espera, km: 0 });
+      adj[nodo].push({ to: s, c: OPERACION.transbordoMin, km: 0 });
+      if (k + 1 < P.length) {
         const t = info.tramos[k];
-        const c = t.min + (t.parada === false ? 0 : OPERACION.paradaMin);
+        const c = t.min + OPERACION.paradaMin;
         adj[nodo].push({ to: nodo + 1, c, km: t.km, L, k0: k, k1: k + 1 });
         adj[nodo + 1].push({ to: nodo, c, km: t.km, L, k0: k + 1, k1: k });
       }
     }
-    nodos += l.estaciones.length;
+    nodos += P.length;
   });
   return { adj, nodos, n };
 }
@@ -275,7 +274,7 @@ export function asignar(prep, red) {
 
   // 2) Cargas por tramo y sentido
   const cargas = red.lineas.map((l) => {
-    const seg = Math.max(1, l.estaciones.length - 1);
+    const seg = Math.max(1, l.paradas.length - 1);
     return [new Float64Array(seg * HORAS), new Float64Array(seg * HORAS)];
   });
   const legsPar = new Map();
@@ -303,7 +302,7 @@ export function asignar(prep, red) {
   // 3) Factor de capacidad por línea, sentido y hora
   const factor = red.lineas.map((l, L) => {
     const capH = infos[L].trenesHora * OPERACION.capacidadTren;
-    const seg = Math.max(1, l.estaciones.length - 1);
+    const seg = Math.max(1, l.paradas.length - 1);
     const f = [new Float64Array(HORAS).fill(1), new Float64Array(HORAS).fill(1)];
     for (let dir = 0; dir < 2; dir++) {
       for (let h = hIni; h < hFin; h++) {

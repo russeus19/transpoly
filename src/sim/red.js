@@ -7,8 +7,74 @@ export const COLORES_LINEA = [
   '#00a29a', '#7b3f98', '#f39200', '#e5007e', '#8dc63f',
 ];
 
+// Modelo (v2): la red es un grafo. «estaciones» son sus nodos: estaciones con parada
+// o nodos de vía sin parada (desvio: true, donde se unen o separan vías). «vias» son
+// las aristas. Una línea es una lista de paradas y su recorrido por la red (ruta:
+// nodos consecutivos unidos por vías); la ruta se vuelve a trazar si la red cambia.
 export function redVacia() {
-  return { estaciones: [], vias: [], lineas: [], sig: 1 };
+  return { v: 2, estaciones: [], vias: [], lineas: [], sig: 1 };
+}
+
+// Partidas anteriores: la línea guardaba sus nodos en «estaciones».
+export function migrarRed(red) {
+  if (!red || red.v >= 2) return red;
+  const estMap = mapaEstaciones(red);
+  return {
+    ...red, v: 2,
+    lineas: red.lineas.map(({ estaciones, ...l }) => ({ ...l, ruta: estaciones, paradas: estaciones.filter((id) => !estMap.get(id)?.desvio) })),
+  };
+}
+
+// ¿Recorre la ruta vías que existen y pasa por las paradas en orden?
+function rutaValida(vias, ruta, paradas) {
+  if (!ruta || ruta.length < 2) return false;
+  for (let i = 1; i < ruta.length; i++) if (!vias.has(viaKey(ruta[i - 1], ruta[i]))) return false;
+  let p = 0;
+  for (const id of ruta) if (id === paradas[p]) p++;
+  return p === paradas.length && ruta[0] === paradas[0] && ruta[ruta.length - 1] === paradas[paradas.length - 1];
+}
+
+// Camino más rápido por la red entre dos nodos (Dijkstra por minutos de marcha).
+export function caminoRed(red, desde, hasta, vias = mapaVias(red)) {
+  const ady = new Map();
+  for (const v of vias.values()) {
+    const m = v.minMarcha != null ? v.minMarcha : (v.km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
+    if (!ady.has(v.a)) ady.set(v.a, []);
+    if (!ady.has(v.b)) ady.set(v.b, []);
+    ady.get(v.a).push([v.b, m]);
+    ady.get(v.b).push([v.a, m]);
+  }
+  const dist = new Map([[desde, 0]]), prev = new Map(), hechos = new Set();
+  const cola = [[0, desde]];
+  while (cola.length) {
+    let k = 0;
+    for (let j = 1; j < cola.length; j++) if (cola[j][0] < cola[k][0]) k = j;
+    const [d, u] = cola.splice(k, 1)[0];
+    if (hechos.has(u)) continue;
+    hechos.add(u);
+    if (u === hasta) break;
+    for (const [w, m] of ady.get(u) || []) {
+      if (d + m < (dist.get(w) ?? Infinity)) { dist.set(w, d + m); prev.set(w, u); cola.push([d + m, w]); }
+    }
+  }
+  if (!hechos.has(hasta)) return null;
+  const camino = [hasta];
+  while (camino[0] !== desde) camino.unshift(prev.get(camino[0]));
+  return camino;
+}
+
+// Ruta de una línea: la guardada si sigue siendo válida; si no, se vuelve a trazar
+// por el camino más rápido entre paradas consecutivas. null si no hay camino.
+export function rutaLinea(red, linea) {
+  const vias = mapaVias(red);
+  if (rutaValida(vias, linea.ruta, linea.paradas)) return linea.ruta;
+  const ruta = [linea.paradas[0]];
+  for (let i = 1; i < linea.paradas.length; i++) {
+    const c = caminoRed(red, linea.paradas[i - 1], linea.paradas[i], vias);
+    if (!c) return null;
+    ruta.push(...c.slice(1));
+  }
+  return ruta;
 }
 
 export const viaKey = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
@@ -164,13 +230,14 @@ function partirVia(r, via, pos) {
   const nB = via.niveles ? via.niveles.slice(pr.j) : null;
   const vias = [...r.vias.filter((v) => v !== via), parte(via.a, d.id, gA, f, nA), parte(d.id, via.b, gB, 1 - f, nB)];
   const lineas = r.lineas.map((l) => {
+    if (!l.ruta) return l;
     const e = [];
-    l.estaciones.forEach((id, k) => {
-      const ant = l.estaciones[k - 1];
+    l.ruta.forEach((id, k) => {
+      const ant = l.ruta[k - 1];
       if (k && ((ant === via.a && id === via.b) || (ant === via.b && id === via.a))) e.push(d.id);
       e.push(id);
     });
-    return e.length === l.estaciones.length ? l : { ...l, estaciones: e };
+    return e.length === l.ruta.length ? l : { ...l, ruta: e };
   });
   return { r: { ...r, estaciones: [...r.estaciones, d], vias, lineas, sig }, id: d.id };
 }
@@ -298,7 +365,7 @@ export function construirLinea(red, borrador) {
   // Edición: la línea conserva id, nombre, color y trenes; cambia su recorrido.
   if (borrador.editando != null) {
     const previa = red.lineas.find((l) => l.id === borrador.editando);
-    const linea = { ...previa, estaciones: ids };
+    const linea = { ...previa, ruta: ids, paradas: ids.filter((id) => !estaciones.find((e) => e.id === id)?.desvio) };
     const r2 = limpiarHuerfanos({ ...red, estaciones, vias, lineas: red.lineas.map((l) => (l.id === linea.id ? linea : l)), sig });
     return { red: r2, linea };
   }
@@ -311,7 +378,8 @@ export function construirLinea(red, borrador) {
     id: sig++,
     nombre: `C-${k}`,
     color,
-    estaciones: ids,
+    ruta: ids,
+    paradas: ids.filter((id) => !estaciones.find((e) => e.id === id)?.desvio),
     trenes: OPERACION.trenesIniciales,
   };
   return { red: { ...red, estaciones, vias, lineas: [...red.lineas, linea], sig }, linea };
@@ -323,9 +391,10 @@ export function limpiarHuerfanos(red) {
   const est = new Set();
   const vias = new Set();
   for (const l of red.lineas) {
-    l.estaciones.forEach((id, i) => {
+    const ruta = rutaLinea(red, l) || l.paradas;
+    ruta.forEach((id, i) => {
       est.add(id);
-      if (i) vias.add(viaKey(l.estaciones[i - 1], id));
+      if (i) vias.add(viaKey(ruta[i - 1], id));
     });
   }
   return {
@@ -340,14 +409,15 @@ export function borradorDeLinea(red, linea, tipoVia = 'superficie') {
   const estMap = mapaEstaciones(red);
   const vias = mapaVias(red);
   const tramos = [];
-  for (let i = 1; i < linea.estaciones.length; i++) {
-    const a = linea.estaciones[i - 1], b = linea.estaciones[i];
+  const ruta = rutaLinea(red, linea) || linea.paradas;
+  for (let i = 1; i < ruta.length; i++) {
+    const a = ruta[i - 1], b = ruta[i];
     const v = vias.get(viaKey(a, b));
     tramos.push(v
       ? { geom: geomVia(v, a, estMap), km: v.km, existente: v.tipo === 'existente', minMarcha: v.minMarcha, niveles: nivelesVia(v, a), vVia: v.vVia }
       : { geom: [estMap.get(a).pos, estMap.get(b).pos], km: distKm(estMap.get(a).pos, estMap.get(b).pos), existente: false });
   }
-  return { tipoVia, modo: 'estacion', puntos: linea.estaciones.map((id) => ({ id })), tramos, pendientes: [], editando: linea.id };
+  return { tipoVia, modo: 'estacion', puntos: ruta.map((id) => ({ id })), tramos, pendientes: [], editando: linea.id };
 }
 
 // Invierte el sentido del borrador (para alargar la línea por el otro extremo).
@@ -423,32 +493,45 @@ export function minutosBorrador(red, borrador) {
   return min;
 }
 
-// Datos operativos de una línea.
+// Datos operativos de una línea, por tramos entre paradas consecutivas (cada tramo
+// puede recorrer varias vías y pasar por nodos sin parar).
 export function infoLinea(red, linea) {
   const estMap = mapaEstaciones(red);
   const vias = mapaVias(red);
+  const ruta = rutaLinea(red, linea);
   const tramos = [];
   const geoms = [];
   let kmTotal = 0, kmExistente = 0, minIda = 0;
-  for (let i = 1; i < linea.estaciones.length; i++) {
-    const a = linea.estaciones[i - 1], b = linea.estaciones[i];
-    const via = vias.get(viaKey(a, b));
-    const geom = via ? geomVia(via, a, estMap) : [estMap.get(a).pos, estMap.get(b).pos];
-    const km = via ? via.km : longitudKm(geom);
-    const parada = !estMap.get(b).desvio;
-    const min = minutosTramo(km, via ? via.minMarcha : null, parada);
-    tramos.push({ a, b, km, min, parada, existente: !!via && via.tipo === 'existente', vVia: via ? via.vVia : null });
-    geoms.push(geom);
-    kmTotal += km;
-    if (via && via.tipo === 'existente') kmExistente += km;
-    minIda += min + (parada ? OPERACION.paradaMin : 0);
+  if (ruta) {
+    let p = 1, act = null;
+    for (let k = 1; k < ruta.length; k++) {
+      const a = ruta[k - 1], b = ruta[k];
+      const via = vias.get(viaKey(a, b));
+      if (!act) act = { a: linea.paradas[p - 1], geoms: [], km: 0, marcha: 0, kmEx: 0, vMin: Infinity, vMax: 0 };
+      const km = via.km;
+      act.geoms.push(geomVia(via, a, estMap));
+      act.km += km;
+      act.marcha += via.minMarcha != null ? via.minMarcha : (km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
+      if (via.tipo === 'existente') act.kmEx += km;
+      if (via.vVia) { act.vMin = Math.min(act.vMin, via.vVia[0]); act.vMax = Math.max(act.vMax, via.vVia[1]); }
+      if (b === linea.paradas[p]) {
+        const min = act.marcha + OPERACION.penalAcelMin;
+        tramos.push({ a: act.a, b, km: act.km, min, parada: true, existente: act.kmEx > act.km / 2, kmExistente: act.kmEx, vVia: act.vMax ? [act.vMin, act.vMax] : null });
+        geoms.push(encadenar(act.geoms).path);
+        kmTotal += act.km;
+        kmExistente += act.kmEx;
+        minIda += min + OPERACION.paradaMin;
+        p++;
+        act = null;
+      }
+    }
   }
   const ciclo = 2 * minIda + 2 * OPERACION.retornoMin;
-  const intervalo = linea.trenes > 0 ? ciclo / linea.trenes : Infinity;
+  const intervalo = linea.trenes > 0 && ruta ? ciclo / linea.trenes : Infinity;
   return {
-    tramos, geoms, kmTotal, kmExistente, minIda, ciclo, intervalo,
-    trenesHora: linea.trenes > 0 ? 60 / intervalo : 0,
-    coords: linea.estaciones.map((id) => estMap.get(id).pos),
+    ruta, sinRuta: !ruta, tramos, geoms, kmTotal, kmExistente, minIda, ciclo, intervalo,
+    trenesHora: linea.trenes > 0 && ruta ? 60 / intervalo : 0,
+    coords: linea.paradas.map((id) => estMap.get(id).pos),
   };
 }
 

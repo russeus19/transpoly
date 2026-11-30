@@ -47,7 +47,7 @@ export function posicionesTrenes(red, infos, minDia) {
   if (h < OPERACION.horaInicio || h >= OPERACION.horaFin) return out;
   red.lineas.forEach((l, L) => {
     const info = infos[L];
-    if (l.trenes <= 0 || info.coords.length < 2) return;
+    if (l.trenes <= 0 || info.sinRuta || info.coords.length < 2) return;
     const r = recorrido(info);
     const ret = OPERACION.retornoMin;
     const ciclo = 2 * r.dur + 2 * ret;

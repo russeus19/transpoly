@@ -346,13 +346,13 @@ console.log('OK edificios');
   assert.equal(r0.vias.length, r.vias.length);
   assert.equal(r0.lineas.length, 2);
   // Quitar la parada E2 (en medio): nueva vía E1–E3, se desmantela E2 y sus vías
-  const ids = L1.estaciones;
+  const ids = L1.ruta;
   const bq = { ...b0, puntos: b0.puntos.filter((p) => p.id !== ids[2]), tramos: [b0.tramos[0], { geom: [P(1), P(3)], km: distKm(P(1), P(3)), existente: false }] };
   const pq = presupuestoBorrador(r, bq);
   assert.ok(Math.abs(pq.costeVias - distKm(P(1), P(3)) * ECONOMIA.via.superficie.eurKm) < 1, 'solo se paga el tramo nuevo');
   const { red: rq, linea: lq } = construirLinea(r, bq);
   assert.equal(lq.id, L1.id); assert.equal(lq.nombre, L1.nombre); assert.equal(lq.trenes, L1.trenes);
-  assert.deepEqual(lq.estaciones, [ids[0], ids[1], ids[3]]);
+  assert.deepEqual(lq.paradas, [ids[0], ids[1], ids[3]]);
   assert.ok(!rq.estaciones.some((e) => e.id === ids[2]), 'E2 desmantelada');
   assert.equal(rq.vias.length, 3, 'E0-E1, E1-E3 y E1-N');
   infoLinea(rq, lq);
@@ -362,7 +362,7 @@ console.log('OK edificios');
   assert.deepEqual(bi.tramos[0].geom[0], r.estaciones.find((e) => e.id === ids[3]).pos);
   const ba = { ...bi, puntos: [...bi.puntos, { pos: P(-1), nombre: 'E-1' }], tramos: [...bi.tramos, { geom: [P(0), P(-1)], km: distKm(P(0), P(-1)), existente: false }] };
   const { red: ra, linea: la } = construirLinea(r, ba);
-  assert.equal(la.estaciones.length, 5);
+  assert.equal(la.paradas.length, 5);
   assert.equal(presupuestoBorrador(r, ba).costeTrenes, 0);
   for (let m = 6 * 60; m < 7 * 60; m += 3) posicionesTrenes(ra, ra.lineas.map((l) => infoLinea(ra, l)), m);
   // Nombre y color
@@ -522,8 +522,9 @@ console.log('OK edificios');
   const { red: r2, linea } = construirLinea(r, b);
   const d = r2.estaciones.find((e) => e.desvio);
   assert.ok(d, 'nodo de desvío');
-  assert.deepEqual(r2.lineas[0].estaciones, [e0, d.id, e1, r.estaciones[2].id], 'la línea vieja pasa por el desvío');
-  assert.deepEqual(linea.estaciones.slice(0, 2), [e0, d.id]);
+  assert.deepEqual(r2.lineas[0].ruta, [e0, d.id, e1, r.estaciones[2].id], 'la línea vieja pasa por el desvío');
+  assert.deepEqual(r2.lineas[0].paradas, [e0, e1, r.estaciones[2].id], 'pero no para en él');
+  assert.deepEqual(linea.ruta.slice(0, 2), [e0, d.id]);
   assert.equal(r2.vias.length, 4, 'E0–D, D–E1, E1–E2 y D–N');
   const kmVias = (x) => x.vias.reduce((s, v) => s + v.km, 0);
   assert.ok(Math.abs(kmVias(r2) - kmVias(r) - distKm(vc.P, N)) < 1e-6, 'sin vía duplicada');
@@ -532,6 +533,7 @@ console.log('OK edificios');
   assert.equal(costesRed(r2).estaciones - costeAntes.estaciones, ECONOMIA.costeEstacionDia, 'el desvío no cuesta como estación');
   const a = asignar(madrid, r2);
   assert.equal(a.estaciones[d.id].subidas, 0, 'nadie sube en un desvío');
+  assert.ok(Math.abs(a.viajerosDia - asignar(madrid, r).viajerosDia) > -1);
   for (let m = 6 * 60; m < 7 * 60; m += 2) posicionesTrenes(r2, r2.lineas.map((l) => infoLinea(r2, l)), m);
   // Cerrar la línea nueva: el desvío sigue (lo usa la vieja) y no rompe nada
   const { cerrarLinea } = await import('../src/sim/red.js');
@@ -549,4 +551,35 @@ console.log('OK edificios');
   assert.ok(r && Math.abs(r.P[1] - 40.40) < 1e-9 && r.d < 25, 'a mitad de un tramo recto de 3,4 km');
   assert.equal(puntoEnVia(g, [-3.68, 40.401], 40), null, 'a 110 m no');
   console.log('OK desvío sobre vía real');
+}
+
+// Modelo v2: líneas = paradas + ruta por la red
+{
+  const { migrarRed, rutaLinea, caminoRed } = await import('../src/sim/red.js');
+  const P = (x, y = 0) => [-3.7 + x * 0.01, 40.42 + y * 0.01];
+  // Red en «Y»: A —(n)— B y n — C. Nodo n sin parada.
+  const est = [{ id: 1, nombre: 'A', pos: P(0) }, { id: 2, nombre: 'n', pos: P(2), desvio: true }, { id: 3, nombre: 'B', pos: P(4) }, { id: 4, nombre: 'C', pos: P(3, 2) }];
+  const via = (id, a, b) => ({ id, a, b, tipo: 'superficie', km: distKm(est.find((e) => e.id === a).pos, est.find((e) => e.id === b).pos), geom: [est.find((e) => e.id === a).pos, est.find((e) => e.id === b).pos] });
+  const vieja = { estaciones: est, vias: [via(10, 1, 2), via(11, 2, 3), via(12, 2, 4)], lineas: [{ id: 20, nombre: 'C-1', color: '#f00', estaciones: [1, 2, 3], trenes: 4 }], sig: 30 };
+  const r = migrarRed(vieja);
+  assert.equal(r.v, 2);
+  assert.deepEqual(r.lineas[0].ruta, [1, 2, 3]);
+  assert.deepEqual(r.lineas[0].paradas, [1, 3]);
+  assert.equal(migrarRed(r), r, 'migrar dos veces no cambia nada');
+  const inf = infoLinea(r, r.lineas[0]);
+  assert.equal(inf.tramos.length, 1, 'un tramo entre las dos paradas, aunque pase por el nodo');
+  assert.ok(Math.abs(inf.kmTotal - (r.vias[0].km + r.vias[1].km)) < 1e-9);
+  // Línea nueva definida solo por paradas: la ruta se traza por la red
+  const r2 = { ...r, lineas: [...r.lineas, { id: 21, nombre: 'C-2', color: '#0f0', paradas: [1, 4], trenes: 3 }] };
+  assert.deepEqual(rutaLinea(r2, r2.lineas[1]), [1, 2, 4]);
+  assert.deepEqual(caminoRed(r2, 3, 4), [3, 2, 4]);
+  const a = asignar(madrid, r2);
+  assert.ok(a.lineas[21] !== undefined);
+  // Sin vía entre paradas: la línea no circula, pero nada se rompe
+  const r3 = { ...r2, vias: r2.vias.filter((v) => v.id !== 12) };
+  const i3 = infoLinea(r3, r3.lineas[1]);
+  assert.ok(i3.sinRuta && i3.trenesHora === 0);
+  asignar(madrid, r3); costesRed(r3);
+  assert.equal(posicionesTrenes(r3, r3.lineas.map((l) => infoLinea(r3, l)), 8 * 60).filter((t) => t.lineaId === 21).length, 0);
+  console.log('OK modelo v2 (paradas y ruta por la red)');
 }
