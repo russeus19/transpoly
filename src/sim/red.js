@@ -84,8 +84,92 @@ function tramoBorrador(borrador, i, estMap) {
   return { geom: [a, b], km: distKm(a, b), existente: false };
 }
 
+// ---------- Desvíos: nodos de la red sin parada, donde una vía se separa de otra ----------
+export const esDesvio = (pt, estMap) => !!(pt && (pt.desvio || (pt.id != null && estMap.get(pt.id)?.desvio)));
+
+// Proyección de un punto sobre una polilínea: segmento, punto y distancia (m).
+export function proyectar(geom, pos) {
+  const mx = 111320 * Math.cos((pos[1] * Math.PI) / 180), my = 110574;
+  let mejor = null;
+  for (let j = 0; j + 1 < geom.length; j++) {
+    const a = geom[j], b = geom[j + 1];
+    const ax = (a[0] - pos[0]) * mx, ay = (a[1] - pos[1]) * my, bx = (b[0] - pos[0]) * mx, by = (b[1] - pos[1]) * my;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (!mejor || d < mejor.d) mejor = { j, t, d, P: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
+  }
+  return mejor;
+}
+
+// Parte una geometría por un punto proyectado: [hasta el punto, desde el punto].
+function partirGeom(g, pr) {
+  return [[...g.slice(0, pr.j + 1), pr.P], [pr.P, ...g.slice(pr.j + 1)]];
+}
+
+// Vía construida más cercana a un punto (a menos de maxM metros), para poner un desvío.
+export function viaCercana(red, pos, maxM) {
+  const estMap = mapaEstaciones(red);
+  let mejor = null;
+  for (const v of red.vias) {
+    const g = geomVia(v, v.a, estMap);
+    const pr = proyectar(g, pos);
+    if (pr && pr.d <= maxM && (!mejor || pr.d < mejor.pr.d)) mejor = { via: v, g, pr };
+  }
+  if (!mejor) return null;
+  const [gA, gB] = partirGeom(mejor.g, mejor.pr);
+  const lA = longitudKm(gA), lB = longitudKm(gB);
+  return { via: mejor.via, P: mejor.pr.P, gA, gB, frac: lA + lB > 0 ? lA / (lA + lB) : 0.5, mA: lA * 1000, mB: lB * 1000 };
+}
+
+// Tramo del borrador que reutiliza parte de una vía construida, desde su extremo
+// «desde» hasta el desvío.
+export function tramoHastaDesvio(vc, desde) {
+  const v = vc.via;
+  const haciaA = desde === v.a;
+  const f = haciaA ? vc.frac : 1 - vc.frac;
+  const geom = haciaA ? vc.gA : [...vc.gB].reverse();
+  const n = v.niveles ? (haciaA ? v.niveles.slice(0, geom.length - 1) : [...v.niveles].reverse().slice(0, geom.length - 1)) : null;
+  return {
+    geom, km: v.km * f, reutiliza: v.id, tipo: v.tipo, existente: v.tipo === 'existente',
+    ...(v.minMarcha != null ? { minMarcha: v.minMarcha * f } : {}), ...(n ? { niveles: n } : {}), ...(v.vVia ? { vVia: v.vVia } : {}),
+  };
+}
+
+// Parte una vía construida en un desvío: nuevo nodo y dos vías; las líneas que la
+// usaban pasan por el desvío (sin parar).
+function partirVia(r, via, pos) {
+  const estMap = new Map(r.estaciones.map((e) => [e.id, e]));
+  const g = geomVia(via, via.a, estMap);
+  const pr = proyectar(g, pos);
+  const [gA, gB] = partirGeom(g, pr);
+  const lA = longitudKm(gA), lB = longitudKm(gB);
+  const f = lA + lB > 0 ? lA / (lA + lB) : 0.5;
+  let sig = r.sig;
+  const d = { id: sig++, nombre: 'Desvío', pos: pr.P, desvio: true };
+  const parte = (a, b, geom, ff, niv) => {
+    const { niveles: _n, minMarcha: _m, ...resto } = via;
+    return { ...resto, id: sig++, a, b, geom, km: via.km * ff, sobreVia: true,
+      ...(via.minMarcha != null ? { minMarcha: via.minMarcha * ff } : {}), ...(niv ? { niveles: niv } : {}) };
+  };
+  const nA = via.niveles ? via.niveles.slice(0, pr.j + 1) : null;
+  const nB = via.niveles ? via.niveles.slice(pr.j) : null;
+  const vias = [...r.vias.filter((v) => v !== via), parte(via.a, d.id, gA, f, nA), parte(d.id, via.b, gB, 1 - f, nB)];
+  const lineas = r.lineas.map((l) => {
+    const e = [];
+    l.estaciones.forEach((id, k) => {
+      const ant = l.estaciones[k - 1];
+      if (k && ((ant === via.a && id === via.b) || (ant === via.b && id === via.a))) e.push(d.id);
+      e.push(id);
+    });
+    return e.length === l.estaciones.length ? l : { ...l, estaciones: e };
+  });
+  return { r: { ...r, estaciones: [...r.estaciones, d], vias, lineas, sig }, id: d.id };
+}
+
 // Tipo de vía con que se construye un tramo: existente, túnel forzado o el elegido.
 export function tipoTramo(t, borrador) {
+  if (t.reutiliza) return t.tipo;
   if (t.existente) return 'existente';
   if (t.tunel) return 'tunel';
   return borrador.tipoVia;
@@ -97,7 +181,7 @@ export function estadoTramos(red, borrador) {
   const choques = [], comprobando = [], sinComprobar = [];
   const puntosChoque = [], puntosComprobando = [], puntosSinComprobar = [];
   borrador.puntos.forEach((p, i) => {
-    if (p.id != null || p.real) return;
+    if (p.id != null || p.real || p.desvio) return;
     if (p.comprobando) puntosComprobando.push(i);
     else if (p.errorEdificios) puntosSinComprobar.push(i);
     else if (p.edificios > 0 && !p.subterranea) puntosChoque.push(i);
@@ -107,7 +191,7 @@ export function estadoTramos(red, borrador) {
     const a = borrador.puntos[i], b = borrador.puntos[i + 1];
     if (!a || !b) return;
     if (a.id != null && b.id != null && vias.get(viaKey(a.id, b.id))) return; // ya construida
-    if (t.existente) return;
+    if (t.existente || t.reutiliza) return;
     if (t.comprobando) comprobando.push(i);
     else if (t.errorEdificios) sinComprobar.push(i);
     else if (t.edificios > 0 && tipoTramo(t, borrador) !== 'tunel') choques.push(i);
@@ -120,7 +204,7 @@ export function presupuestoBorrador(red, borrador) {
   const estMap = mapaEstaciones(red);
   const vias = mapaVias(red);
   const puntos = borrador.puntos;
-  let km = 0, kmNuevos = 0, kmExistentes = 0, costeVias = 0, kmTunel = 0, kmViaducto = 0;
+  let km = 0, kmNuevos = 0, kmExistentes = 0, kmCompartidos = 0, costeVias = 0, kmTunel = 0, kmViaducto = 0;
   const sumarNivel = (geom, niveles, total) => {
     if (!niveles) return;
     const k = kmPorNivel(geom, niveles);
@@ -132,11 +216,13 @@ export function presupuestoBorrador(red, borrador) {
     const yaConstruida = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
     if (yaConstruida) {
       km += yaConstruida.km;
+      kmCompartidos += yaConstruida.km;
       sumarNivel(geomVia(yaConstruida, a.id, estMap), nivelesVia(yaConstruida, a.id), yaConstruida.km);
       continue;
     }
     const t = tramoBorrador(borrador, i, estMap);
     km += t.km;
+    if (t.reutiliza) { kmCompartidos += t.km; sumarNivel(t.geom, t.niveles, t.km); continue; } // vía ya pagada
     const tipo = tipoTramo(t, borrador);
     if (tipo === 'tunel') kmTunel += t.km;
     else if (tipo === 'viaducto') kmViaducto += t.km;
@@ -145,14 +231,14 @@ export function presupuestoBorrador(red, borrador) {
     else kmNuevos += t.km;
     costeVias += costeVia(t.km, tipo);
   }
-  const nuevas = puntos.filter((p) => p.id == null && !p.real).length;
+  const nuevas = puntos.filter((p) => p.id == null && !p.real && !p.desvio).length;
   const reales = puntos.filter((p) => p.id == null && p.real).length;
   const subterraneas = puntos.filter((p) => p.id == null && !p.real && p.subterranea).length;
   const costeEst = (nuevas - subterraneas) * ECONOMIA.estacion + subterraneas * ECONOMIA.estacionSubterranea +
     reales * ECONOMIA.estacionExistente;
   const costeTrenes = borrador.editando != null ? 0 : OPERACION.trenesIniciales * ECONOMIA.tren;
   return {
-    km, kmNuevos, kmExistentes, kmTunel, kmViaducto, nuevas, reales, subterraneas,
+    km, kmNuevos, kmExistentes, kmCompartidos, kmTunel, kmViaducto, nuevas, reales, subterraneas,
     costeEst, costeVias, costeTrenes,
     total: costeEst + costeVias + costeTrenes,
   };
@@ -160,15 +246,27 @@ export function presupuestoBorrador(red, borrador) {
 
 // Construye la línea del borrador. Devuelve { red, linea }.
 export function construirLinea(red, borrador) {
+  const estMap0 = mapaEstaciones(red);
+  // Desvíos sobre vías ya construidas: se parte la vía antes de nada.
+  const enVia = new Map();
+  borrador.puntos.forEach((p, i) => {
+    if (!p.desvio || p.id != null) return;
+    const vc = viaCercana(red, p.pos, 3);
+    if (!vc) return;
+    const res = partirVia(red, vc.via, p.pos);
+    red = res.r;
+    enVia.set(i, res.id);
+  });
   let sig = red.sig;
   const estaciones = [...red.estaciones];
   const vias = [...red.vias];
   const viasExist = new Set(vias.map((v) => viaKey(v.a, v.b)));
-  const estMap0 = mapaEstaciones(red);
-  const ids = borrador.puntos.map((p) => {
+  const ids = borrador.puntos.map((p, i) => {
     if (p.id != null) return p.id;
+    if (enVia.has(i)) return enVia.get(i);
     const id = sig++;
     const e = { id, nombre: p.nombre, pos: p.pos };
+    if (p.desvio) e.desvio = true;
     if (p.real) e.real = p.real;
     if (p.subterranea) e.subterranea = true;
     estaciones.push(e);
@@ -288,15 +386,17 @@ export function tramosBorrador(red, borrador) {
     const a = borrador.puntos[i], b = borrador.puntos[i + 1];
     const via = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
     const t = via ? { km: via.km, minMarcha: via.minMarcha, existente: via.tipo === 'existente', vVia: via.vVia } : tramoBorrador(borrador, i, estMap);
-    out.push({ i, km: t.km, min: minutosTramo(t.km, t.minMarcha), existente: !!t.existente, vVia: t.vVia || null });
+    const parada = !esDesvio(b, estMap);
+    out.push({ i, km: t.km, min: minutosTramo(t.km, t.minMarcha, parada), parada, existente: !!t.existente, vVia: t.vVia || null });
   }
   return out;
 }
 
-// Tiempo de un tramo entre dos paradas (min), sin la parada.
-export function minutosTramo(km, minMarcha = null) {
+// Tiempo de un tramo entre dos paradas (min), sin la parada. Si acaba en un
+// desvío, el tren no frena: sin la pérdida por frenar y arrancar.
+export function minutosTramo(km, minMarcha = null, parada = true) {
   const marcha = minMarcha != null ? minMarcha : (km / Math.min(OPERACION.velMaxKmh, OPERACION.velTrenKmh)) * 60;
-  return marcha + OPERACION.penalAcelMin;
+  return marcha + (parada ? OPERACION.penalAcelMin : 0);
 }
 
 // Tiempo de ida de un borrador (marcha + paradas), en minutos.
@@ -307,9 +407,10 @@ export function minutosBorrador(red, borrador) {
   for (let i = 0; i + 1 < borrador.puntos.length; i++) {
     const a = borrador.puntos[i], b = borrador.puntos[i + 1];
     const via = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
-    if (via) min += minutosTramo(via.km, via.minMarcha);
-    else { const t = tramoBorrador(borrador, i, estMap); min += minutosTramo(t.km, t.minMarcha); }
-    min += OPERACION.paradaMin;
+    const parada = !esDesvio(b, estMap);
+    if (via) min += minutosTramo(via.km, via.minMarcha, parada);
+    else { const t = tramoBorrador(borrador, i, estMap); min += minutosTramo(t.km, t.minMarcha, parada); }
+    if (parada) min += OPERACION.paradaMin;
   }
   return min;
 }
@@ -326,12 +427,13 @@ export function infoLinea(red, linea) {
     const via = vias.get(viaKey(a, b));
     const geom = via ? geomVia(via, a, estMap) : [estMap.get(a).pos, estMap.get(b).pos];
     const km = via ? via.km : longitudKm(geom);
-    const min = minutosTramo(km, via ? via.minMarcha : null);
-    tramos.push({ a, b, km, min, existente: !!via && via.tipo === 'existente', vVia: via ? via.vVia : null });
+    const parada = !estMap.get(b).desvio;
+    const min = minutosTramo(km, via ? via.minMarcha : null, parada);
+    tramos.push({ a, b, km, min, parada, existente: !!via && via.tipo === 'existente', vVia: via ? via.vVia : null });
     geoms.push(geom);
     kmTotal += km;
     if (via && via.tipo === 'existente') kmExistente += km;
-    minIda += min + OPERACION.paradaMin;
+    minIda += min + (parada ? OPERACION.paradaMin : 0);
   }
   const ciclo = 2 * minIda + 2 * OPERACION.retornoMin;
   const intervalo = linea.trenes > 0 ? ciclo / linea.trenes : Infinity;
@@ -359,7 +461,7 @@ export function costesRed(red) {
   const kmVia = red.vias.reduce((s, v) => s + v.km, 0);
   const operacion = trenKmDia * ECONOMIA.costeTrenKm;
   const mantenimiento = kmVia * ECONOMIA.mantenimientoViaKmDia;
-  const estaciones = red.estaciones.reduce((s, e) => s + (e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);
+  const estaciones = red.estaciones.reduce((s, e) => s + (e.desvio ? 0 : e.subterranea ? ECONOMIA.costeEstacionSubDia : ECONOMIA.costeEstacionDia), 0);
   return {
     porLinea, trenKmDia, operacion, canon, mantenimiento, estaciones,
     totalDia: operacion + canon + mantenimiento + estaciones,

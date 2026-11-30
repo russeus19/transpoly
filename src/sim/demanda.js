@@ -84,6 +84,7 @@ export function calcularCaptacion(zonas, estaciones) {
     const area = Math.PI * z.r * z.r;
     const cand = [];
     estaciones.forEach((e, s) => {
+      if (e.desvio) return; // un desvío no es una parada
       const d = distKm(z.c, e.pos);
       if (d > RF + z.r) return;
       const fw = Math.min(1, solapeCirculos(z.r, RW, d) / area);
@@ -158,11 +159,13 @@ function construirGrafo(red, infos, idx) {
     for (let k = 0; k < l.estaciones.length; k++) {
       const s = idx.get(l.estaciones[k]);
       const nodo = nodos + k;
-      adj[s].push({ to: nodo, c: espera, km: 0 });
-      adj[nodo].push({ to: s, c: OPERACION.transbordoMin, km: 0 });
+      if (!red.estaciones[s].desvio) { // en un desvío no se sube, ni se baja, ni se transborda
+        adj[s].push({ to: nodo, c: espera, km: 0 });
+        adj[nodo].push({ to: s, c: OPERACION.transbordoMin, km: 0 });
+      }
       if (k + 1 < l.estaciones.length) {
         const t = info.tramos[k];
-        const c = t.min + OPERACION.paradaMin;
+        const c = t.min + (t.parada === false ? 0 : OPERACION.paradaMin);
         adj[nodo].push({ to: nodo + 1, c, km: t.km, L, k0: k, k1: k + 1 });
         adj[nodo + 1].push({ to: nodo, c, km: t.km, L, k0: k + 1, k1: k });
       }

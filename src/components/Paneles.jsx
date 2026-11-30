@@ -37,7 +37,7 @@ function ListaTramos({ tramos, nombre }) {
   );
 }
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onQuitar, onInvertir, onCerrar, onConstruir }) {
   const editada = borrador.editando != null ? S.red.lineas.find((l) => l.id === borrador.editando) : null;
   const p = presupuestoBorrador(S.red, borrador);
   const est = mapaEstaciones(S.red);
@@ -50,21 +50,29 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   const extraTunel = (i) => borrador.tramos[i].km * (ECONOMIA.via.tunel.eurKm - ECONOMIA.via[borrador.tipoVia].eurKm);
   const enTunel = (borrador.tramos || []).map((t, i) => (t && t.tunel && !t.existente ? i : -1)).filter((i) => i >= 0);
   const subterraneas = borrador.puntos.map((pt, i) => (pt.subterranea && pt.id == null && !pt.real ? i : -1)).filter((i) => i >= 0);
-  const bloqueado = estado.choques.length > 0 || estado.comprobando.length > 0 ||
+  const esD = (pt) => !!(pt && (pt.desvio || (pt.id != null && est.get(pt.id).desvio)));
+  const extremoDesvio = borrador.puntos.length > 1 && (esD(borrador.puntos[0]) || esD(borrador.puntos[borrador.puntos.length - 1]));
+  const bloqueado = extremoDesvio || estado.choques.length > 0 || estado.comprobando.length > 0 ||
     estado.puntosChoque.length > 0 || estado.puntosComprobando.length > 0;
   const sinComprobar = estado.sinComprobar.length + estado.puntosSinComprobar.length;
   const res = prevision ? prevision.ingresos - prevision.costes : 0;
   return (
     <>
       <Cabecera titulo={editada ? `Modificar ${editada.nombre}` : 'Nueva línea'} onCerrar={onCerrar} />
-      <p className="hint">{editada
+      <div className="seg" role="group" aria-label="Al tocar el mapa">
+        <button className={borrador.modo !== 'desvio' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca para poner parada</small></button>
+        <button className={borrador.modo === 'desvio' ? 'on' : ''} onClick={() => onModo('desvio')}>Desvío<small>toca sobre una vía</small></button>
+      </div>
+      <p className="hint">{borrador.modo === 'desvio'
+        ? 'Toca sobre una vía (la tuya o la real) donde quieras separarte: hasta ahí la línea va por esa vía y desde ahí sale vía nueva. El desvío no es una parada.'
+        : editada
         ? 'Toca el mapa para alargar la línea por el final; «Invertir» para alargarla por el principio. Quita paradas con ×. Arrastra el punto blanco de un tramo nuevo para curvarlo.'
         : borrador.puntos.length
         ? 'Toca para añadir paradas. Arrastra el punto blanco de un tramo nuevo para curvarlo; mantén pulsado un punto para quitarlo. Junto a la vía real, la línea va por ella y sale mucho más barata.'
         : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
       {borrador.puntos.length > 0 && (
         <div className="stops">{borrador.puntos.map((pt, i) => (
-          <span key={i} className={pt.id == null ? 'n' : ''}>{i + 1}. {pt.id != null ? est.get(pt.id).nombre : pt.nombre}
+          <span key={i} className={pt.id == null ? 'n' : ''}>{esD(pt) ? '↳ Desvío' : `${i + 1}. ${pt.id != null ? est.get(pt.id).nombre : pt.nombre}`}
             {borrador.puntos.length > 2 && <button className="mini" onClick={() => onQuitar(i)} aria-label="Quitar parada">×</button>}</span>
         ))}
         {borrador.puntos.length > 1 && <button className="mini inv" onClick={onInvertir} disabled={estado.comprobando.length > 0 || estado.puntosComprobando.length > 0}>⇄ Invertir</button>}</div>
@@ -77,7 +85,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
       <div className="rows">
         <div><span>Longitud · tiempo de viaje</span><span>{p.km.toFixed(1)} km · {Math.round(minutosBorrador(S.red, borrador))} min</span></div>
         <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
-        <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km)</span><span>{eur(p.costeVias)}</span></div>
+        <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km{p.kmCompartidos > 0.05 ? ` · ya tuya ${p.kmCompartidos.toFixed(1)} km` : ''})</span><span>{eur(p.costeVias)}</span></div>
         {(p.kmTunel > 0.05 || p.kmViaducto > 0.05) && <div><span>Superficie · túnel · viaducto</span><span>{(p.km - p.kmTunel - p.kmViaducto).toFixed(1)} · {p.kmTunel.toFixed(1)} · {p.kmViaducto.toFixed(1)} km</span></div>}
         {!editada && <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>}
         {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
@@ -119,6 +127,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         ))}</div>
       )}
       {sinComprobar > 0 && <p className="note">No se ha podido comprobar si hay edificios en {sinComprobar} tramo{sinComprobar === 1 ? '' : 's'} o estación{sinComprobar === 1 ? '' : 'es'}.</p>}
+      {extremoDesvio && <p className="warn">La línea tiene que empezar y acabar en una estación, no en un desvío.</p>}
       {falta && <p className="warn">No tienes dinero suficiente ({eur(S.dinero)}).</p>}
       <div className="acts">
         <button className="btn" onClick={onDeshacer} disabled={!borrador.puntos.length && !pendientes}>Deshacer</button>
@@ -156,7 +165,7 @@ export function PanelLineas({ S, asig, costes, infos, onTrenes, onNueva, onTraza
             <div className="lh">
               <span className="badge" style={{ background: l.color }}>{l.nombre}</span>
               <p>{est.get(l.estaciones[0]).nombre} – {est.get(l.estaciones[l.estaciones.length - 1]).nombre}<br />
-                {l.estaciones.length} estaciones · {inf.kmTotal.toFixed(1)} km · {Math.round(inf.minIda)} min</p>
+                {l.estaciones.filter((id) => !est.get(id).desvio).length} estaciones · {inf.kmTotal.toFixed(1)} km · {Math.round(inf.minIda)} min</p>
             </div>
             <div className="grid">
               <Stat t="Viajeros/día" v={num(r.viajeros)} />
@@ -313,6 +322,15 @@ export function PanelEstacion({ S, asig, estacionId, onDesde, onCerrar }) {
   if (!e) return null;
   const lineas = S.red.lineas.filter((l) => l.estaciones.includes(e.id));
   const r = asig.estaciones[e.id] || { subidas: 0 };
+  if (e.desvio) {
+    return (
+      <>
+        <Cabecera titulo="Desvío" onCerrar={onCerrar} />
+        <div className="stops">{lineas.map((l) => <span key={l.id} className="badge" style={{ background: l.color }}>{l.nombre}</span>)}</div>
+        <p className="hint">Aquí se separan las vías. Los trenes pasan sin parar.</p>
+      </>
+    );
+  }
   return (
     <>
       <Cabecera titulo={e.nombre} onCerrar={onCerrar} />

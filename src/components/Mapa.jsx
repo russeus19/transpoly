@@ -90,11 +90,16 @@ function prepararCapas(map) {
   });
   map.addLayer({
     id: 'ru-estaciones', type: 'circle', source: 'ru-estaciones',
-    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 4.5, 15, 9], 'circle-color': ['case', ['get', 'sub'], '#c9cdd4', '#ffffff'], 'circle-stroke-color': '#1d2430', 'circle-stroke-width': 2.5 },
+    paint: {
+      'circle-radius': ['case', ['boolean', ['get', 'desvio'], false], ['interpolate', ['linear'], ['zoom'], 9, 2.5, 15, 5], ['interpolate', ['linear'], ['zoom'], 9, 4.5, 15, 9]],
+      'circle-color': ['case', ['boolean', ['get', 'desvio'], false], '#1d2430', ['get', 'sub'], '#c9cdd4', '#ffffff'],
+      'circle-stroke-color': ['case', ['boolean', ['get', 'desvio'], false], '#ffffff', '#1d2430'],
+      'circle-stroke-width': ['case', ['boolean', ['get', 'desvio'], false], 1.5, 2.5],
+    },
   });
   map.addLayer({
     id: 'ru-puntos', type: 'circle', source: 'ru-puntos',
-    paint: { 'circle-radius': 7, 'circle-color': ['case', ['get', 'choque'], '#1d2430', ['get', 'nueva'], '#ffffff', ROJO], 'circle-stroke-color': ROJO, 'circle-stroke-width': 3 },
+    paint: { 'circle-radius': ['case', ['boolean', ['get', 'desvio'], false], 5, 7], 'circle-color': ['case', ['boolean', ['get', 'desvio'], false], ROJO, ['get', 'choque'], '#1d2430', ['get', 'nueva'], '#ffffff', ROJO], 'circle-stroke-color': ['case', ['boolean', ['get', 'desvio'], false], '#ffffff', ROJO], 'circle-stroke-width': ['case', ['boolean', ['get', 'desvio'], false], 2, 3] },
   });
   // Tiradores para curvar los tramos nuevos: el punto de control (lleno) y los de añadir (pequeños).
   map.addLayer({

@@ -20,8 +20,9 @@ function recorrido(info) {
   info.tramos.forEach((tr, i) => {
     tabla.push({ t0: t, t1: t + tr.min, s0: sEst[i], s1: sEst[i + 1] });
     t += tr.min;
-    tabla.push({ t0: t, t1: t + OPERACION.paradaMin, s0: sEst[i + 1], s1: sEst[i + 1] });
-    t += OPERACION.paradaMin;
+    const p = tr.parada === false ? 0 : OPERACION.paradaMin; // en un desvío no para
+    tabla.push({ t0: t, t1: t + p, s0: sEst[i + 1], s1: sEst[i + 1] });
+    t += p;
   });
   r = { path, cum, tabla, dur: t, total: cum[cum.length - 1] };
   cacheRecorrido.set(info, r);

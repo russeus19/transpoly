@@ -100,7 +100,7 @@ export function redGeo(red) {
       .map((t) => linea(t.coords, { tipo: v.tipo, tunel: t.tunel })))),
     lineas: FC(red.lineas.flatMap((l) => trozosPorTunel(tramosLinea(l, est, vias))
       .map((t) => linea(t.coords, { id: l.id, color: l.color, nombre: l.nombre, tunel: t.tunel })))),
-    estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.nombre, sub: !!e.subterranea }))),
+    estaciones: FC(red.estaciones.map((e) => punto(e.pos, { id: e.id, nombre: e.desvio ? '' : e.nombre, sub: !!e.subterranea, desvio: !!e.desvio }))),
   };
 }
 
@@ -108,7 +108,7 @@ export function redGeo(red) {
 export function tramoCurvable(red, borrador, i) {
   const t = borrador.tramos && borrador.tramos[i];
   const a = borrador.puntos[i], b = borrador.puntos[i + 1];
-  if (!t || !a || !b || t.existente) return false;
+  if (!t || !a || !b || t.existente || t.reutiliza) return false;
   return !(a.id != null && b.id != null && mapaVias(red).get(viaKey(a.id, b.id)));
 }
 
@@ -149,7 +149,10 @@ export function borradorGeo(red, borrador) {
   return {
     pasos: FC(tiradoresBorrador(red, borrador, pts)),
     traza: FC(tramos),
-    puntos: FC(borrador.puntos.map((p, i) => punto(pts[i], { nombre: p.id != null ? est.get(p.id).nombre : p.nombre, nueva: p.id == null, choque: !!(p.edificios > 0 && !p.subterranea) }))),
+    puntos: FC(borrador.puntos.map((p, i) => {
+      const desvio = !!(p.desvio || (p.id != null && est.get(p.id).desvio));
+      return punto(pts[i], { nombre: desvio ? '' : p.id != null ? est.get(p.id).nombre : p.nombre, nueva: p.id == null, desvio, choque: !!(p.edificios > 0 && !p.subterranea) });
+    })),
     captacion: FC(todas.map((c) => poligono(circuloPoligono(c, DEMANDA.radioAndandoKm)))),
   };
 }

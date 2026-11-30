@@ -499,3 +499,44 @@ console.log('OK edificios');
   assert.equal(T.edificiosTramoSiCache([[-3.5, 40.6], [-3.49, 40.6]], 8), null, 'sin caché → null');
   console.log('OK edificios por teselas');
 }
+
+// Desvíos: una línea nueva comparte parte de una vía y se separa en un punto sin parada
+{
+  const { viaCercana, tramoHastaDesvio } = await import('../src/sim/red.js');
+  const P = (x, y = 0) => [-3.7 + x * 0.01, 40.42 + y * 0.01];
+  let r = redVacia();
+  ({ red: r } = construirLinea(r, { tipoVia: 'superficie', puntos: [{ pos: P(0), nombre: 'E0' }, { pos: P(3), nombre: 'E1' }, { pos: P(5), nombre: 'E2' }] }));
+  const [e0, e1] = r.estaciones.map((e) => e.id);
+  const infoAntes = infoLinea(r, r.lineas[0]);
+  const costeAntes = costesRed(r);
+  const vc = viaCercana(r, [P(1)[0], P(1)[1] + 0.0002], 40);
+  assert.ok(vc && Math.abs(vc.frac - 1 / 3) < 0.01, 'desvío sobre la vía E0–E1');
+  const tD = tramoHastaDesvio(vc, e0);
+  const N = P(1.5, 1);
+  const b = { tipoVia: 'superficie', puntos: [{ id: e0 }, { desvio: true, pos: vc.P, nombre: 'Desvío', enVia: vc.via.id }, { pos: N, nombre: 'N' }],
+    tramos: [tD, { geom: [vc.P, N], km: distKm(vc.P, N), existente: false }] };
+  const pr = presupuestoBorrador(r, b);
+  const { ECONOMIA } = await import('../src/config/economia.js');
+  assert.ok(Math.abs(pr.costeVias - distKm(vc.P, N) * ECONOMIA.via.superficie.eurKm) < 1, 'la parte común no se paga');
+  assert.equal(pr.nuevas, 1, 'el desvío no es una estación');
+  const { red: r2, linea } = construirLinea(r, b);
+  const d = r2.estaciones.find((e) => e.desvio);
+  assert.ok(d, 'nodo de desvío');
+  assert.deepEqual(r2.lineas[0].estaciones, [e0, d.id, e1, r.estaciones[2].id], 'la línea vieja pasa por el desvío');
+  assert.deepEqual(linea.estaciones.slice(0, 2), [e0, d.id]);
+  assert.equal(r2.vias.length, 4, 'E0–D, D–E1, E1–E2 y D–N');
+  const kmVias = (x) => x.vias.reduce((s, v) => s + v.km, 0);
+  assert.ok(Math.abs(kmVias(r2) - kmVias(r) - distKm(vc.P, N)) < 1e-6, 'sin vía duplicada');
+  const infoDespues = infoLinea(r2, r2.lineas[0]);
+  assert.ok(Math.abs(infoDespues.minIda - infoAntes.minIda) < 1e-6, 'el desvío no cambia el tiempo de la línea vieja');
+  assert.equal(costesRed(r2).estaciones - costeAntes.estaciones, ECONOMIA.costeEstacionDia, 'el desvío no cuesta como estación');
+  const a = asignar(madrid, r2);
+  assert.equal(a.estaciones[d.id].subidas, 0, 'nadie sube en un desvío');
+  for (let m = 6 * 60; m < 7 * 60; m += 2) posicionesTrenes(r2, r2.lineas.map((l) => infoLinea(r2, l)), m);
+  // Cerrar la línea nueva: el desvío sigue (lo usa la vieja) y no rompe nada
+  const { cerrarLinea } = await import('../src/sim/red.js');
+  const c = cerrarLinea(r2, linea.id);
+  assert.equal(c.red.vias.length, 3);
+  infoLinea(c.red, c.red.lineas[0]);
+  console.log('OK desvíos');
+}
