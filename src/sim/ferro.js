@@ -1,5 +1,5 @@
 // Red ferroviaria real (OpenStreetMap): grafo de vías, estaciones y rutas por la vía.
-import { distKm } from './geo.js';
+import { distKm, longitudKm, suavizarTrazado } from './geo.js';
 
 const CELDA = 0.01; // índice espacial, ~1 km
 
@@ -162,6 +162,14 @@ export function rutaEntrePuntos(g, a, b, maxKm = Infinity, radio = RADIO_ENGANCH
   for (let u = fin; u != null; u = prev.get(u)) geom.push(g.nodos.get(u).c);
   geom.reverse();
   return { geom, km: mejor };
+}
+
+export const RADIO_CURVA_M = 500; // radio objetivo de las curvas de vía nueva
+
+// Tramo de vía nueva que pasa por puntos de paso, con curvas de radio realista.
+export function tramoConPasos(a, pasos, b) {
+  const { coords, radioMinM } = suavizarTrazado([a, ...pasos, b], RADIO_CURVA_M);
+  return { geom: coords, km: longitudKm(coords), existente: false, radioMinM };
 }
 
 // Tramo entre dos puntos del borrador: por vía existente si hay camino por la vía

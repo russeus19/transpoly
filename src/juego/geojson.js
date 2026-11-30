@@ -1,6 +1,7 @@
 // Convierte el estado del juego en GeoJSON para las capas del mapa.
 import { mapaEstaciones, mapaVias, geomVia, viaKey } from '../sim/red.js';
-import { circuloPoligono } from '../sim/geo.js';
+import { circuloPoligono, suavizarTrazado } from '../sim/geo.js';
+import { RADIO_CURVA_M } from '../sim/ferro.js';
 import { DEMANDA } from '../config/economia.js';
 
 const FC = (features) => ({ type: 'FeatureCollection', features });
@@ -51,7 +52,7 @@ export function redGeo(red) {
 }
 
 export function borradorGeo(red, borrador) {
-  if (!borrador) return { traza: vacio, puntos: vacio, captacion: vacio };
+  if (!borrador) return { traza: vacio, puntos: vacio, captacion: vacio, pasos: vacio };
   const est = mapaEstaciones(red);
   const pts = borrador.puntos.map((p) => (p.id != null ? est.get(p.id).pos : p.pos));
   const todas = [...red.estaciones.map((e) => e.pos), ...pts];
@@ -61,7 +62,14 @@ export function borradorGeo(red, borrador) {
     const estado = !t ? 'nueva' : t.existente ? 'existente' : t.tunel || borrador.tipoVia === 'tunel' ? 'tunel' : t.edificios > 0 ? 'choque' : 'nueva';
     tramos.push(linea(t ? t.geom : [pts[i], pts[i + 1]], { existente: estado === 'existente', estado }));
   }
+  // Puntos de paso: los ya asignados a tramos y los pendientes hasta la próxima estación.
+  const pend = borrador.pendientes || [];
+  if (pend.length && pts.length) {
+    tramos.push(linea(suavizarTrazado([pts[pts.length - 1], ...pend], RADIO_CURVA_M).coords, { existente: false, estado: 'nueva' }));
+  }
+  const pasos = [...borrador.puntos.flatMap((p) => p.pasos || []), ...pend];
   return {
+    pasos: FC(pasos.map((c) => punto(c))),
     traza: FC(tramos),
     puntos: FC(borrador.puntos.map((p, i) => punto(pts[i], { nombre: p.id != null ? est.get(p.id).nombre : p.nombre, nueva: p.id == null, choque: !!(p.edificios > 0 && !p.subterranea) }))),
     captacion: FC(todas.map((c) => poligono(circuloPoligono(c, DEMANDA.radioAndandoKm)))),

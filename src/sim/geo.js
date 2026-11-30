@@ -57,3 +57,51 @@ export function circuloPoligono(centro, radioKm, n = 48) {
   }
   return pts;
 }
+
+// ---- Curvas ----
+// Trazado que pasa por puntos de control con curvas circulares (acuerdos) en cada
+// vértice intermedio. Se intenta el radio pedido; si los tramos son cortos, el radio
+// se reduce para que quepa. Devuelve { coords, radioMinM }.
+export function suavizarTrazado(puntos, radioM = 500) {
+  if (puntos.length < 3) return { coords: puntos.slice(), radioMinM: Infinity };
+  const lat0 = puntos[0][1] * Math.PI / 180;
+  const mx = 111320 * Math.cos(lat0), my = 110574;
+  const o = puntos[0];
+  const aXY = (p) => [(p[0] - o[0]) * mx, (p[1] - o[1]) * my];
+  const aLL = (q) => [o[0] + q[0] / mx, o[1] + q[1] / my];
+  const P = puntos.map(aXY);
+  const out = [P[0]];
+  let radioMinM = Infinity;
+  for (let i = 1; i < P.length - 1; i++) {
+    const [ax, ay] = P[i - 1], [px, py] = P[i], [bx, by] = P[i + 1];
+    const la = Math.hypot(ax - px, ay - py), lb = Math.hypot(bx - px, by - py);
+    if (la < 1 || lb < 1) continue;
+    const u1 = [(ax - px) / la, (ay - py) / la], u2 = [(bx - px) / lb, (by - py) / lb];
+    const cosPhi = Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]));
+    const phi = Math.acos(cosPhi); // ángulo interior
+    const theta = Math.PI - phi; // giro
+    if (theta < 0.01) { out.push(P[i]); continue; }
+    let R = radioM;
+    let t = R * Math.tan(theta / 2);
+    const tMax = Math.min(la, lb) / 2;
+    if (t > tMax) { t = tMax; R = t / Math.tan(theta / 2); }
+    radioMinM = Math.min(radioMinM, R);
+    const t1 = [px + u1[0] * t, py + u1[1] * t], t2 = [px + u2[0] * t, py + u2[1] * t];
+    const w = [u1[0] + u2[0], u1[1] + u2[1]];
+    const lw = Math.hypot(w[0], w[1]);
+    const d = Math.hypot(R, t);
+    const c = [px + (w[0] / lw) * d, py + (w[1] / lw) * d];
+    let a1 = Math.atan2(t1[1] - c[1], t1[0] - c[0]);
+    let a2 = Math.atan2(t2[1] - c[1], t2[0] - c[0]);
+    let da = a2 - a1;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    const n = Math.max(2, Math.ceil(Math.abs(da) / (Math.PI / 36))); // cada 5°
+    for (let k = 0; k <= n; k++) {
+      const a = a1 + (da * k) / n;
+      out.push([c[0] + R * Math.cos(a), c[1] + R * Math.sin(a)]);
+    }
+  }
+  out.push(P[P.length - 1]);
+  return { coords: out.map(aLL), radioMinM };
+}

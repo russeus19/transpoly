@@ -6,15 +6,29 @@ import { consultarOverpass } from './overpass.js';
 export const MEDIO_ANCHO_M = 8; // plataforma de vía doble ≈ 16 m
 const cache = new Map();
 
-// Rectángulo (lat lon ...) alrededor del segmento a–b, para el filtro poly de Overpass.
-export function franja(a, b, medioAnchoM = MEDIO_ANCHO_M) {
-  const lat0 = ((a[1] + b[1]) / 2) * Math.PI / 180;
+// Polígono (pares lat lon) de una franja alrededor de una polilínea, para el filtro
+// poly de Overpass. Se simplifica a como mucho ~40 vértices por lado.
+export function franja(coords, medioAnchoM = MEDIO_ANCHO_M) {
+  let pts = coords;
+  if (pts.length > 40) {
+    const paso = (pts.length - 1) / 39;
+    pts = Array.from({ length: 40 }, (_, i) => coords[Math.round(i * paso)]);
+  }
+  const lat0 = pts[0][1] * Math.PI / 180;
   const mLat = 110574, mLon = 111320 * Math.cos(lat0);
-  const dx = (b[0] - a[0]) * mLon, dy = (b[1] - a[1]) * mLat;
-  const L = Math.hypot(dx, dy) || 1;
-  const nx = (-dy / L) * medioAnchoM, ny = (dx / L) * medioAnchoM;
-  const p = (c, sx, sy) => [c[1] + (sy * ny) / mLat, c[0] + (sx * nx) / mLon];
-  return [p(a, 1, 1), p(b, 1, 1), p(b, -1, -1), p(a, -1, -1)];
+  const normal = (i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = (b[0] - a[0]) * mLon, dy = (b[1] - a[1]) * mLat;
+    const L = Math.hypot(dx, dy) || 1;
+    return [-dy / L, dx / L];
+  };
+  const izq = [], der = [];
+  pts.forEach((p, i) => {
+    const [nx, ny] = normal(i);
+    izq.push([p[1] + (ny * medioAnchoM) / mLat, p[0] + (nx * medioAnchoM) / mLon]);
+    der.push([p[1] - (ny * medioAnchoM) / mLat, p[0] - (nx * medioAnchoM) / mLon]);
+  });
+  return [...izq, ...der.reverse()];
 }
 
 export function contarRespuesta(json) {
@@ -24,9 +38,10 @@ export function contarRespuesta(json) {
 
 export const RADIO_ESTACION_M = 20; // huella mínima de una estación en superficie
 
-export function contarEdificios(a, b) {
-  const clave = `${a[0].toFixed(5)},${a[1].toFixed(5)}|${b[0].toFixed(5)},${b[1].toFixed(5)}`;
-  const poly = franja(a, b).map(([la, lo]) => `${la.toFixed(6)} ${lo.toFixed(6)}`).join(' ');
+// Edificios que atraviesa un trazado (lista de [lon, lat]).
+export function contarEdificios(geom) {
+  const clave = geom.map((c) => `${c[0].toFixed(5)},${c[1].toFixed(5)}`).join('|');
+  const poly = franja(geom).map(([la, lo]) => `${la.toFixed(6)} ${lo.toFixed(6)}`).join(' ');
   return contar(clave, `(way["building"](poly:"${poly}");relation["building"](poly:"${poly}"););`);
 }
 

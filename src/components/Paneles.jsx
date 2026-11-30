@@ -10,10 +10,13 @@ function Cabecera({ titulo, onCerrar }) {
 const Stat = ({ t, v, cls = '' }) => <div className="stat"><small>{t}</small><b className={`num ${cls}`}>{v}</b></div>;
 const tono = (v) => (v >= 0 ? 'pos' : 'neg');
 
-export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onTipo, onDeshacer, onCerrar, onConstruir }) {
+export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterranea, onModo, onTipo, onDeshacer, onCerrar, onConstruir }) {
   const p = presupuestoBorrador(S.red, borrador);
   const est = mapaEstaciones(S.red);
   const falta = p.total > S.dinero;
+  const pendientes = (borrador.pendientes || []).length;
+  const radios = (borrador.tramos || []).map((t) => (t && Number.isFinite(t.radioMinM) ? t.radioMinM : Infinity));
+  const radioMin = Math.min(Infinity, ...radios);
   const nombrePunto = (pt) => (pt.id != null ? est.get(pt.id).nombre : pt.nombre);
   const tramoTxt = (i) => `${nombrePunto(borrador.puntos[i])} → ${nombrePunto(borrador.puntos[i + 1])}`;
   const extraTunel = (i) => borrador.tramos[i].km * (ECONOMIA.via.tunel.eurKm - ECONOMIA.via[borrador.tipoVia].eurKm);
@@ -26,7 +29,13 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
   return (
     <>
       <Cabecera titulo="Nueva línea" onCerrar={onCerrar} />
-      <p className="hint">{borrador.puntos.length
+      <div className="seg" role="group" aria-label="Al tocar el mapa">
+        <button className={borrador.modo !== 'curva' ? 'on' : ''} onClick={() => onModo('estacion')}>Estación<small>toca para poner parada</small></button>
+        <button className={borrador.modo === 'curva' ? 'on' : ''} onClick={() => onModo('curva')}>Curva<small>toca para guiar la vía</small></button>
+      </div>
+      <p className="hint">{borrador.modo === 'curva'
+        ? `Toca por dónde quieres que pase la vía; la siguiente estación cerrará el tramo con curvas de radio realista.${pendientes ? ` ${pendientes} punto${pendientes === 1 ? '' : 's'} de paso.` : ''}`
+        : borrador.puntos.length
         ? 'Sigue tocando para añadir paradas. Entre dos puntos junto a la vía real, la línea va por ella y sale mucho más barata.'
         : 'Toca el mapa o una estación real (círculos marrones) para empezar. Mira la demanda para decidir por dónde pasar.'}</p>
       {borrador.puntos.length > 0 && (
@@ -44,6 +53,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
         <div><span>Estaciones (nuevas {p.nuevas}{p.subterraneas ? `, ${p.subterraneas} subterráneas` : ''} · reales {p.reales})</span><span>{eur(p.costeEst)}</span></div>
         <div><span>Vía (nueva {p.kmNuevos.toFixed(1)} km · existente {p.kmExistentes.toFixed(1)} km)</span><span>{eur(p.costeVias)}</span></div>
         <div><span>Trenes ({OPERACION.trenesIniciales})</span><span>{eur(p.costeTrenes)}</span></div>
+        {Number.isFinite(radioMin) && <div><span>Curva más cerrada</span><span>radio {Math.round(radioMin)} m</span></div>}
         <div className="tot"><span>Total</span><span className={falta ? 'neg' : ''}>{eur(p.total)}</span></div>
       </div>
       {prevision && (
@@ -83,7 +93,7 @@ export function PanelLinea({ S, borrador, prevision, estado, onTunel, onSubterra
       {sinComprobar > 0 && <p className="note">No se ha podido comprobar si hay edificios en {sinComprobar} tramo{sinComprobar === 1 ? '' : 's'} o estación{sinComprobar === 1 ? '' : 'es'}.</p>}
       {falta && <p className="warn">No tienes dinero suficiente ({eur(S.dinero)}).</p>}
       <div className="acts">
-        <button className="btn" onClick={onDeshacer} disabled={!borrador.puntos.length}>Deshacer</button>
+        <button className="btn" onClick={onDeshacer} disabled={!borrador.puntos.length && !pendientes}>Deshacer</button>
         <button className="btn" onClick={onCerrar}>Cancelar</button>
         <button className="btn pri" onClick={onConstruir} disabled={borrador.puntos.length < 2 || falta || bloqueado}>Construir</button>
       </div>

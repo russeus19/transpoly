@@ -6,7 +6,7 @@ import { ECONOMIA, OPERACION } from './config/economia.js';
 import { distKm } from './sim/geo.js';
 import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos } from './sim/red.js';
 import { contarEdificios, contarEdificiosPunto } from './data/edificios.js';
-import { construirGrafoFerro, nodoCercano, calcularTramo, SNAP_ESTACION_KM } from './sim/ferro.js';
+import { construirGrafoFerro, nodoCercano, calcularTramo, tramoConPasos, SNAP_ESTACION_KM } from './sim/ferro.js';
 import { cargarFerrocarril } from './data/ferrocarril.js';
 import { prepararCiudad, asignar } from './sim/demanda.js';
 import { posicionesTrenes } from './sim/trenes.js';
@@ -131,7 +131,7 @@ export default function App() {
     if (p !== 'estacion') setEstacionSel(null);
   };
   const empezarLinea = (desde = null) => {
-    setBorrador({ tipoVia: 'superficie', puntos: desde != null ? [{ id: desde }] : [], tramos: [] });
+    setBorrador({ tipoVia: 'superficie', modo: 'estacion', puntos: desde != null ? [{ id: desde }] : [], tramos: [], pendientes: [] });
     setPanel('linea');
     setEstacionSel(null);
   };
@@ -152,7 +152,15 @@ export default function App() {
       const est = new Map(S.red.estaciones.map((x) => [x.id, x]));
       const posDe = (p) => (p.id != null ? est.get(p.id).pos : p.pos);
       // Añade un punto y calcula el tramo desde el anterior (por vía existente si es posible).
-      const anadir = (p) => {
+      const pasos = borrador.pendientes || [];
+      // Modo curva: cada toque es un punto de paso de la vía hasta la siguiente estación.
+      if (borrador.modo === 'curva') {
+        if (!borrador.puntos.length) return aviso('Empieza colocando una estación');
+        const c = [e.lngLat.lng, e.lngLat.lat];
+        return setBorrador((b) => ({ ...b, pendientes: [...(b.pendientes || []), c] }));
+      }
+      const anadir = (p0) => {
+        const p = pasos.length ? { ...p0, pasos } : p0;
         const puntos = [...borrador.puntos, p];
         const tramos = [...(borrador.tramos || [])];
         let pendiente = null;
@@ -162,13 +170,13 @@ export default function App() {
           const via = prev.id != null && p.id != null ? mapaVias(S.red).get(viaKey(prev.id, p.id)) : null;
           if (via) tramos[i] = { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente' };
           else {
-            tramos[i] = calcularTramo(ferro.g, posDe(prev), posDe(p));
+            tramos[i] = pasos.length ? tramoConPasos(posDe(prev), pasos, posDe(p)) : calcularTramo(ferro.g, posDe(prev), posDe(p));
             if (!tramos[i].existente) { tramos[i].comprobando = true; pendiente = [i, tramos[i]]; }
           }
         }
         const nueva = p.id == null && !p.real;
         if (nueva) puntos[puntos.length - 1] = { ...p, comprobando: true };
-        setBorrador({ ...borrador, puntos, tramos });
+        setBorrador({ ...borrador, puntos, tramos, pendientes: [] });
         if (pendiente) comprobarEdificios(...pendiente);
         if (nueva) comprobarEstacion(puntos.length - 1, puntos[puntos.length - 1]);
       };
@@ -210,7 +218,7 @@ export default function App() {
     return { ...b, tramos };
   });
   const comprobarEdificios = (i, t) => {
-    contarEdificios(t.geom[0], t.geom[t.geom.length - 1])
+    contarEdificios(t.geom)
       .then((n) => actualizarTramo(i, t, { comprobando: false, edificios: n, tunel: n > 0 ? t.tunel : false }))
       .catch(() => actualizarTramo(i, t, { comprobando: false, errorEdificios: true }));
   };
@@ -235,7 +243,13 @@ export default function App() {
     tramos[i] = { ...tramos[i], tunel: !tramos[i].tunel };
     return { ...b, tramos };
   });
-  const deshacer = () => setBorrador((b) => ({ ...b, puntos: b.puntos.slice(0, -1), tramos: (b.tramos || []).slice(0, Math.max(0, b.puntos.length - 2)) }));
+  // Deshacer: primero los puntos de paso pendientes; luego la última estación (sus puntos
+  // de paso vuelven a quedar pendientes).
+  const deshacer = () => setBorrador((b) => {
+    if (b.pendientes && b.pendientes.length) return { ...b, pendientes: b.pendientes.slice(0, -1) };
+    const ultima = b.puntos[b.puntos.length - 1];
+    return { ...b, puntos: b.puntos.slice(0, -1), tramos: (b.tramos || []).slice(0, Math.max(0, b.puntos.length - 2)), pendientes: (ultima && ultima.pasos) || [] };
+  });
   const construir = () => {
     const p = presupuestoBorrador(S.red, borrador);
     const e = estadoTramos(S.red, borrador);
@@ -267,7 +281,7 @@ export default function App() {
       if (ev.key === 'Escape') abrir(null);
       else if (ev.key === ' ') { ev.preventDefault(); setVel((v) => (v ? 0 : 1)); }
       else if (/^[0-4]$/.test(ev.key)) setVel(+ev.key);
-      else if ((ev.key === 'Backspace' || ev.key === 'z') && borrador?.puntos.length) deshacer();
+      else if ((ev.key === 'Backspace' || ev.key === 'z') && (borrador?.puntos.length || borrador?.pendientes?.length)) deshacer();
     };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
@@ -278,7 +292,7 @@ export default function App() {
 
   let contenidoPanel = null;
   if (modo === 'juego' && S && asig) {
-    if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onCerrar={() => abrir(null)} onConstruir={construir} />;
+    if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onModo={(m) => setBorrador({ ...borrador, modo: m })} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onCerrar={() => abrir(null)} onConstruir={construir} />;
     if (panel === 'lineas') contenidoPanel = <PanelLineas S={S} asig={asig} costes={costes} infos={infos} onTrenes={trenesLinea} onNueva={() => empezarLinea()} onCerrar={() => abrir(null)} />;
     if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} top={topFlujos} onCerrar={() => abrir(null)} />;
     if (panel === 'finanzas') contenidoPanel = <PanelFinanzas S={S} asig={asig} costes={costes} onCerrar={() => abrir(null)} />;

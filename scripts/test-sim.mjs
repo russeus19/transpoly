@@ -140,7 +140,7 @@ console.log('OK ferro');
 // ---- Edificios y túnel ----
 const { franja, contarRespuesta } = await import('../src/data/edificios.js');
 const { estadoTramos, tipoTramo } = await import('../src/sim/red.js');
-const fr = franja([-3.70, 40.41], [-3.69, 40.41]);
+const fr = franja([[-3.70, 40.41], [-3.69, 40.41]]);
 assert.equal(fr.length, 4);
 assert.ok(Math.abs(distKm([fr[0][1], fr[0][0]], [fr[3][1], fr[3][0]]) - 0.016) < 0.001, 'ancho de franja 16 m');
 assert.equal(contarRespuesta({ elements: [{ type: 'count', tags: { ways: '12', relations: '1', total: '13' } }] }), 13);
@@ -193,4 +193,36 @@ console.log('OK edificios');
   assert.equal(t.existente, true, 'debe ir por la vía existente');
   assert.ok(t.km < distKm(A, B) * 1.05, `sin rodeo: ${t.km}`);
   console.log('OK vía doble y otro ancho');
+}
+
+// ---- Curvas ----
+{
+  const { suavizarTrazado, longitudKm } = await import('../src/sim/geo.js');
+  const { tramoConPasos } = await import('../src/sim/ferro.js');
+  const { franja } = await import('../src/data/edificios.js');
+  // Giro de 90° con tramos largos: radio 500 m y recorrido algo más corto que la poligonal
+  const A = [-3.72, 40.40], V = [-3.70, 40.40], B = [-3.70, 40.42];
+  const s1 = suavizarTrazado([A, V, B], 500);
+  assert.ok(Math.abs(s1.radioMinM - 500) < 1e-6);
+  const poligonal = distKm(A, V) + distKm(V, B);
+  const esperado = poligonal - 2 * 0.5 + Math.PI / 2 * 0.5; // dos tangentes de 500 m por un cuarto de círculo
+  assert.ok(Math.abs(longitudKm(s1.coords) - esperado) < 0.01, `longitud curva ${longitudKm(s1.coords)} vs ${esperado}`);
+  // Ningún punto del arco se aleja del vértice más de lo que permite el acuerdo
+  // Tramos cortos: el radio se reduce para que quepa
+  const s2 = suavizarTrazado([A, [-3.718, 40.40], [-3.718, 40.402]], 500);
+  assert.ok(s2.radioMinM < 200, `radio reducido ${s2.radioMinM}`);
+  const t = tramoConPasos(A, [V], B);
+  assert.equal(t.existente, false);
+  assert.ok(t.km > distKm(A, B));
+  const pol = franja(t.geom);
+  assert.ok(pol.length >= 6 && pol.length <= 80);
+  // Borrador con tramo curvo: coste por la longitud real
+  const bc = { tipoVia: 'superficie', puntos: [{ pos: A, nombre: 'A' }, { pos: B, nombre: 'B', pasos: [V] }], tramos: [t] };
+  const pc = presupuestoBorrador(redVacia(), bc);
+  assert.ok(Math.abs(pc.kmNuevos - t.km) < 1e-9);
+  const rc = construirLinea(redVacia(), bc).red;
+  assert.equal(rc.vias[0].geom.length, t.geom.length);
+  const ic = infoLinea(rc, rc.lineas[0]);
+  assert.ok(Math.abs(ic.kmTotal - t.km) < 1e-9);
+  console.log(`OK curvas (giro 90°: ${t.km.toFixed(2)} km, radio ${Math.round(t.radioMinM)} m)`);
 }

@@ -6,7 +6,7 @@ import { vacio } from '../juego/geojson.js';
 const ESTILO = 'https://tiles.openfreemap.org/styles/liberty';
 const ROJO = '#e2001a';
 
-const FUENTES = ['zonas', 'flujos', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'estaciones', 'puntos', 'trenes'];
+const FUENTES = ['zonas', 'flujos', 'ferro', 'ferroEst', 'captacion', 'vias', 'lineas', 'traza', 'pasos', 'estaciones', 'puntos', 'trenes'];
 const MARRON = '#6b5d4f';
 // Comunidad de Madrid y alrededores (el resto del mundo, más adelante).
 export const LIMITES = [[-4.95, 39.6], [-2.7, 41.45]];
@@ -63,6 +63,10 @@ function prepararCapas(map) {
   map.addLayer({ id: 'ru-lineas', type: 'line', source: 'ru-lineas', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 15, 7] } });
   map.addLayer({ id: 'ru-traza', type: 'line', source: 'ru-traza', filter: ['!', ['get', 'existente']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'estado'], 'choque', '#1d2430', 'tunel', '#b07a80', ROJO], 'line-width': ['match', ['get', 'estado'], 'choque', 6, 4], 'line-dasharray': [2, 1.2] } });
   map.addLayer({ id: 'ru-traza-ex', type: 'line', source: 'ru-traza', filter: ['get', 'existente'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ROJO, 'line-width': 5 } });
+  map.addLayer({
+    id: 'ru-pasos', type: 'circle', source: 'ru-pasos',
+    paint: { 'circle-radius': 4, 'circle-color': ROJO, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 },
+  });
   map.addLayer({
     id: 'ru-ferro-est', type: 'circle', source: 'ru-ferroEst',
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2.5, 12, 4.5, 16, 7], 'circle-color': '#f4efe6', 'circle-stroke-color': MARRON, 'circle-stroke-width': 2 },
