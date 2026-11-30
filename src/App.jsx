@@ -1,0 +1,351 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Mapa from './components/Mapa.jsx';
+import { PanelLinea, PanelLineas, PanelDemanda, PanelFinanzas, PanelEstacion } from './components/Paneles.jsx';
+import { CIUDADES, ciudadPorId } from './config/cities.js';
+import { ECONOMIA, OPERACION } from './config/economia.js';
+import { distKm } from './sim/geo.js';
+import { construirLinea, presupuestoBorrador, cambiarTrenes, infoLinea, costesRed, mapaVias, viaKey, geomVia, estadoTramos } from './sim/red.js';
+import { contarEdificios, contarEdificiosPunto } from './data/edificios.js';
+import { construirGrafoFerro, nodoCercano, calcularTramo, SNAP_ESTACION_KM } from './sim/ferro.js';
+import { cargarFerrocarril } from './data/ferrocarril.js';
+import { prepararCiudad, asignar } from './sim/demanda.js';
+import { posicionesTrenes } from './sim/trenes.js';
+import { cargarCiudad } from './data/cargarCiudad.js';
+import { zonasGeo, flujosGeo, redGeo, borradorGeo, trenesGeo, ferroGeo } from './juego/geojson.js';
+import { VELOCIDADES, ETIQUETAS_VEL, partidaNueva, guardar, leerGuardado, avanzar, eur, fechaTxt, horaTxt } from './juego/partida.js';
+
+const HERRAMIENTAS = [
+  { id: 'explorar', t: 'Explorar', d: <><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" /><circle cx="12" cy="10" r="2.5" /></> },
+  { id: 'linea', t: 'Nueva línea', d: <><circle cx="5" cy="18" r="2.5" /><circle cx="19" cy="6" r="2.5" /><path d="M7 16.5 17 7.5" /><path d="M12 3v4M10 5h4" /></> },
+  { id: 'lineas', t: 'Líneas', d: <><rect x="5" y="3" width="14" height="14" rx="4" /><path d="M8 21l2-4M16 21l-2-4M5 11h14" /></> },
+  { id: 'demanda', t: 'Demanda', d: <><path d="M3 18c4-9 14-9 18 0" /><path d="M7 18c2-4.5 8-4.5 10 0" /></> },
+  { id: 'finanzas', t: 'Finanzas', d: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /> },
+];
+
+// Nombre de estación: calle o lugar más cercano del mapa; si no, la zona.
+function nombreDesdeMapa(map, punto) {
+  const b = 40;
+  const feats = map.queryRenderedFeatures([[punto.x - b, punto.y - b], [punto.x + b, punto.y + b]]);
+  const cand = feats.filter((f) => f.properties && f.properties.name && f.layer.type === 'symbol' &&
+    ['transportation_name', 'place'].includes(f.sourceLayer));
+  const orden = { place: 0, transportation_name: 1 };
+  cand.sort((a, c) => orden[a.sourceLayer] - orden[c.sourceLayer]);
+  return cand[0]?.properties['name:es'] || cand[0]?.properties.name || null;
+}
+
+export default function App() {
+  const [ciudadId, setCiudadId] = useState('madrid');
+  const ciudad = ciudadPorId(ciudadId);
+  const [datos, setDatos] = useState(null);
+  const [modo, setModo] = useState('inicio');
+  const [S, setS] = useState(null);
+  const [panel, setPanel] = useState(null);
+  const [borrador, setBorrador] = useState(null);
+  const [estacionSel, setEstacionSel] = useState(null);
+  const [vel, setVel] = useState(1);
+  const [avisos, setAvisos] = useState([]);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let vivo = true;
+    setDatos(null);
+    cargarCiudad(ciudad).then((d) => { if (vivo) setDatos(d); });
+    return () => { vivo = false; };
+  }, [ciudad]);
+
+  // Red ferroviaria real (OSM): vías y estaciones existentes.
+  const [ferro, setFerro] = useState({ estado: 'cargando', g: null });
+  useEffect(() => {
+    let vivo = true;
+    cargarFerrocarril()
+      .then((d) => { if (vivo) setFerro({ estado: 'ok', g: construirGrafoFerro(d) }); })
+      .catch((e) => { if (vivo) setFerro({ estado: 'error', g: null, msg: e.message }); });
+    return () => { vivo = false; };
+  }, []);
+
+  const prep = useMemo(() => (datos ? prepararCiudad(datos) : null), [datos]);
+  const red = S ? S.red : null;
+  const infos = useMemo(() => (red ? red.lineas.map((l) => infoLinea(red, l)) : []), [red]);
+  const asig = useMemo(() => (prep && red ? asignar(prep, red) : null), [prep, red]);
+  const costes = useMemo(() => (red ? costesRed(red) : null), [red]);
+
+  const aviso = useCallback((txt) => {
+    const id = Math.random();
+    setAvisos((a) => [...a, { id, txt }]);
+    setTimeout(() => setAvisos((a) => a.filter((x) => x.id !== id)), 2800);
+  }, []);
+
+  // Bucle de tiempo
+  const vivo = useRef({});
+  vivo.current = { S, asig, costes, vel, modo, aviso };
+  useEffect(() => {
+    let raf, t0 = performance.now();
+    const paso = (t) => {
+      const dt = Math.min(0.1, (t - t0) / 1000); t0 = t;
+      const v = vivo.current;
+      if (v.modo === 'juego' && v.S && v.asig && VELOCIDADES[v.vel] > 0) {
+        const r = avanzar(v.S, dt * VELOCIDADES[v.vel], v.asig, v.costes);
+        vivo.current.S = r.S;
+        setS(r.S);
+        r.avisos.forEach(v.aviso);
+        if (r.finDia) guardar(r.S);
+      }
+      raf = requestAnimationFrame(paso);
+    };
+    raf = requestAnimationFrame(paso);
+    const ocultar = () => { if (document.hidden && vivo.current.S) guardar(vivo.current.S); };
+    document.addEventListener('visibilitychange', ocultar);
+    return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', ocultar); };
+  }, []);
+
+  // Capas del mapa
+  const zonas = useMemo(() => (prep ? zonasGeo(prep) : null), [prep]);
+  const flujos = useMemo(() => (prep ? flujosGeo(prep) : null), [prep]);
+  const topFlujos = useMemo(() => (prep ? [...prep.pares].sort((a, b) => b.dia - a.dia).slice(0, 8) : []), [prep]);
+  const geoRed = useMemo(() => (red ? redGeo(red) : null), [red]);
+  const geoBorr = useMemo(() => (red ? borradorGeo(red, borrador) : null), [red, borrador]);
+  const geoFerro = useMemo(() => ferroGeo(ferro.g), [ferro.g]);
+  const adoptadas = useMemo(() => new Set((red?.estaciones || []).filter((e) => e.real).map((e) => e.real)), [red]);
+  const ferroEst = useMemo(() => ({ ...geoFerro.ferroEst, features: geoFerro.ferroEst.features.filter((f) => !adoptadas.has(f.properties.osm)) }), [geoFerro, adoptadas]);
+  const capas = useMemo(() => {
+    const c = { ferro: geoFerro.ferro, ferroEst };
+    if (zonas) { c.zonas = zonas; c.flujos = flujos; }
+    if (geoRed && modo === 'juego') Object.assign(c, geoRed, geoBorr);
+    return c;
+  }, [zonas, flujos, geoRed, geoBorr, modo, geoFerro, ferroEst]);
+  const minDia = S ? Math.floor((S.tMin % 1440) * 4) / 4 : 0;
+  const trenes = useMemo(() => trenesGeo(red && modo === 'juego' ? posicionesTrenes(red, infos, minDia) : []), [red, infos, minDia, modo]);
+
+  const prevision = useMemo(() => {
+    if (!borrador || borrador.puntos.length < 2 || !asig) return null;
+    const { red: r2 } = construirLinea(red, borrador);
+    const a = asignar(prep, r2);
+    const c = costesRed(r2);
+    return { viajeros: a.viajerosDia - asig.viajerosDia, ingresos: a.ingresosDia - asig.ingresosDia, costes: c.totalDia - costes.totalDia, perdidos: a.perdidosDia - asig.perdidosDia };
+  }, [borrador, red, prep, asig, costes]);
+
+  // ---- Acciones ----
+  const abrir = (p) => {
+    setPanel(p);
+    if (p !== 'linea') setBorrador(null);
+    if (p !== 'estacion') setEstacionSel(null);
+  };
+  const empezarLinea = (desde = null) => {
+    setBorrador({ tipoVia: 'superficie', puntos: desde != null ? [{ id: desde }] : [], tramos: [] });
+    setPanel('linea');
+    setEstacionSel(null);
+  };
+  const herramienta = (id) => {
+    if (id === 'explorar') abrir(null);
+    else if (id === 'linea') { if (panel !== 'linea') empezarLinea(); }
+    else abrir(panel === id ? null : id);
+  };
+
+  const onTap = useCallback((e, map) => {
+    if (modo !== 'juego' || !S) return;
+    const b = 14;
+    const caja = [[e.point.x - b, e.point.y - b], [e.point.x + b, e.point.y + b]];
+    const enEst = map.queryRenderedFeatures(caja, { layers: ['ru-estaciones'] });
+    const estId = enEst.length ? enEst[0].properties.id : null;
+    const enReal = estId == null && panel === 'linea' ? map.queryRenderedFeatures(caja, { layers: ['ru-ferro-est'] }) : [];
+    if (panel === 'linea' && borrador) {
+      const est = new Map(S.red.estaciones.map((x) => [x.id, x]));
+      const posDe = (p) => (p.id != null ? est.get(p.id).pos : p.pos);
+      // Añade un punto y calcula el tramo desde el anterior (por vía existente si es posible).
+      const anadir = (p) => {
+        const puntos = [...borrador.puntos, p];
+        const tramos = [...(borrador.tramos || [])];
+        let pendiente = null;
+        if (puntos.length > 1) {
+          const i = puntos.length - 2;
+          const prev = puntos[i];
+          const via = prev.id != null && p.id != null ? mapaVias(S.red).get(viaKey(prev.id, p.id)) : null;
+          if (via) tramos[i] = { geom: geomVia(via, prev.id, est), km: via.km, existente: via.tipo === 'existente' };
+          else {
+            tramos[i] = calcularTramo(ferro.g, posDe(prev), posDe(p));
+            if (!tramos[i].existente) { tramos[i].comprobando = true; pendiente = [i, tramos[i]]; }
+          }
+        }
+        const nueva = p.id == null && !p.real;
+        if (nueva) puntos[puntos.length - 1] = { ...p, comprobando: true };
+        setBorrador({ ...borrador, puntos, tramos });
+        if (pendiente) comprobarEdificios(...pendiente);
+        if (nueva) comprobarEstacion(puntos.length - 1, puntos[puntos.length - 1]);
+      };
+      if (estId != null) {
+        if (borrador.puntos.some((p) => p.id === estId)) return aviso('Esa estación ya está en la línea');
+        return anadir({ id: estId });
+      }
+      if (enReal.length) {
+        const f = enReal[0];
+        const osm = f.properties.osm;
+        if (borrador.puntos.some((p) => p.real === osm)) return aviso('Esa estación ya está en la línea');
+        return anadir({ pos: f.geometry.coordinates, nombre: f.properties.nombre, real: osm });
+      }
+      let pos = [e.lngLat.lng, e.lngLat.lat];
+      // Junto a la vía real, la estación se coloca sobre ella.
+      const cerca = ferro.g && nodoCercano(ferro.g, pos, SNAP_ESTACION_KM);
+      if (cerca) pos = cerca.nodo.c;
+      const todas = [...S.red.estaciones.map((x) => x.pos), ...borrador.puntos.map(posDe)];
+      if (todas.some((p) => distKm(p, pos) * 1000 < OPERACION.distMinEstacionesM)) return aviso(`Las estaciones deben estar a más de ${OPERACION.distMinEstacionesM} m`);
+      let nombre = nombreDesdeMapa(map, e.point);
+      if (!nombre) {
+        let dMin = Infinity;
+        for (const z of prep.zonas) { const d = distKm(pos, z.c); if (d < dMin) { dMin = d; nombre = z.nombre; } }
+      }
+      const usados = new Set([...S.red.estaciones.map((x) => x.nombre), ...borrador.puntos.map((p) => p.nombre)]);
+      let final = nombre || 'Estación';
+      for (let i = 2; usados.has(final); i++) final = `${nombre} ${i}`;
+      return anadir({ pos, nombre: final });
+    }
+    if (estId != null) { setEstacionSel(estId); setPanel('estacion'); setBorrador(null); }
+    else if (panel === 'estacion') abrir(null);
+  }, [modo, S, panel, borrador, prep, aviso, ferro.g]);
+
+  // Actualiza un tramo del borrador si sigue siendo el mismo (no se deshizo entretanto).
+  const actualizarTramo = (i, t, cambios) => setBorrador((b) => {
+    if (!b || !b.tramos || !b.tramos[i] || b.tramos[i].geom !== t.geom) return b;
+    const tramos = [...b.tramos];
+    tramos[i] = { ...tramos[i], ...cambios };
+    return { ...b, tramos };
+  });
+  const comprobarEdificios = (i, t) => {
+    contarEdificios(t.geom[0], t.geom[t.geom.length - 1])
+      .then((n) => actualizarTramo(i, t, { comprobando: false, edificios: n, tunel: n > 0 ? t.tunel : false }))
+      .catch(() => actualizarTramo(i, t, { comprobando: false, errorEdificios: true }));
+  };
+  const actualizarPunto = (i, p, cambios) => setBorrador((b) => {
+    if (!b || !b.puntos[i] || b.puntos[i].pos !== p.pos) return b;
+    const puntos = [...b.puntos];
+    puntos[i] = { ...puntos[i], ...cambios };
+    return { ...b, puntos };
+  });
+  const comprobarEstacion = (i, p) => {
+    contarEdificiosPunto(p.pos)
+      .then((n) => actualizarPunto(i, p, { comprobando: false, edificios: n, subterranea: n > 0 ? p.subterranea : false }))
+      .catch(() => actualizarPunto(i, p, { comprobando: false, errorEdificios: true }));
+  };
+  const alternarSubterranea = (i) => setBorrador((b) => {
+    const puntos = [...b.puntos];
+    puntos[i] = { ...puntos[i], subterranea: !puntos[i].subterranea };
+    return { ...b, puntos };
+  });
+  const alternarTunel = (i) => setBorrador((b) => {
+    const tramos = [...b.tramos];
+    tramos[i] = { ...tramos[i], tunel: !tramos[i].tunel };
+    return { ...b, tramos };
+  });
+  const deshacer = () => setBorrador((b) => ({ ...b, puntos: b.puntos.slice(0, -1), tramos: (b.tramos || []).slice(0, Math.max(0, b.puntos.length - 2)) }));
+  const construir = () => {
+    const p = presupuestoBorrador(S.red, borrador);
+    const e = estadoTramos(S.red, borrador);
+    if (p.total > S.dinero || borrador.puntos.length < 2 || e.choques.length || e.comprobando.length || e.puntosChoque.length || e.puntosComprobando.length) return;
+    const r = construirLinea(S.red, borrador);
+    const nuevo = { ...S, red: r.red, dinero: S.dinero - p.total };
+    setS(nuevo); guardar(nuevo);
+    aviso(`${r.linea.nombre} construida: ${eur(p.total)}`);
+    abrir('lineas');
+  };
+  const trenesLinea = (id, d) => {
+    if (d > 0 && S.dinero < ECONOMIA.tren) return aviso('No hay dinero para otro tren');
+    const dinero = S.dinero + (d > 0 ? -ECONOMIA.tren : ECONOMIA.tren * ECONOMIA.ventaTrenFactor);
+    const nuevo = { ...S, dinero, red: cambiarTrenes(S.red, id, d) };
+    setS(nuevo); guardar(nuevo);
+  };
+
+  const empezar = (guardada) => {
+    setS(guardada || partidaNueva(ciudadId));
+    setModo('juego');
+    setPanel(null);
+    if (!guardada) setTimeout(() => aviso('Pulsa «Demanda» para ver hacia dónde viaja la gente'), 2500);
+  };
+
+  useEffect(() => {
+    const tecla = (ev) => {
+      if (modo !== 'juego') return;
+      if (ev.target.closest && ev.target.closest('input,textarea')) return;
+      if (ev.key === 'Escape') abrir(null);
+      else if (ev.key === ' ') { ev.preventDefault(); setVel((v) => (v ? 0 : 1)); }
+      else if (/^[0-4]$/.test(ev.key)) setVel(+ev.key);
+      else if ((ev.key === 'Backspace' || ev.key === 'z') && borrador?.puntos.length) deshacer();
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  });
+
+  const guardada = modo === 'inicio' ? leerGuardado(ciudadId) : null;
+  const toolActiva = panel === 'linea' || panel === 'lineas' || panel === 'demanda' || panel === 'finanzas' ? panel : 'explorar';
+
+  let contenidoPanel = null;
+  if (modo === 'juego' && S && asig) {
+    if (panel === 'linea' && borrador) contenidoPanel = <PanelLinea S={S} borrador={borrador} prevision={prevision} estado={estadoTramos(S.red, borrador)} onTunel={alternarTunel} onSubterranea={alternarSubterranea} onTipo={(t) => setBorrador({ ...borrador, tipoVia: t })} onDeshacer={deshacer} onCerrar={() => abrir(null)} onConstruir={construir} />;
+    if (panel === 'lineas') contenidoPanel = <PanelLineas S={S} asig={asig} costes={costes} infos={infos} onTrenes={trenesLinea} onNueva={() => empezarLinea()} onCerrar={() => abrir(null)} />;
+    if (panel === 'demanda') contenidoPanel = <PanelDemanda prep={prep} asig={asig} top={topFlujos} onCerrar={() => abrir(null)} />;
+    if (panel === 'finanzas') contenidoPanel = <PanelFinanzas S={S} asig={asig} costes={costes} onCerrar={() => abrir(null)} />;
+    if (panel === 'estacion') contenidoPanel = <PanelEstacion S={S} asig={asig} estacionId={estacionSel} onDesde={() => empezarLinea(estacionSel)} onCerrar={() => abrir(null)} />;
+  }
+
+  return (
+    <>
+      <Mapa centro={ciudad.centro} modo={modo} zoomJuego={ciudad.zoomJuego} capas={capas} demanda={panel === 'demanda'} trenes={trenes} onTap={onTap} onError={setError} />
+
+      {modo === 'juego' && S && (
+        <>
+          <header id="hud">
+            <div id="brand" className="chip"><i>T</i><span>{ciudad.nombre}</span></div>
+            <div className="chip"><div id="money" className={`num ${S.dinero < 0 ? 'neg' : ''}`}>{eur(S.dinero)}</div></div>
+            <div id="clock" className="chip"><b className="num">{horaTxt(S.tMin)}</b><span>{fechaTxt(Math.floor(S.tMin / 1440), false)}</span></div>
+            <div id="speeds" className="chip" role="group" aria-label="Velocidad">
+              {VELOCIDADES.map((_, i) => (
+                <button key={i} className={vel === i ? 'on' : ''} onClick={() => setVel(i)} aria-label={i ? `Velocidad ${ETIQUETAS_VEL[i]}` : 'Pausa'}>
+                  {i ? ETIQUETAS_VEL[i] : <svg viewBox="0 0 14 14"><rect x="2" y="1" width="3.5" height="12" rx="1" fill="currentColor" /><rect x="8.5" y="1" width="3.5" height="12" rx="1" fill="currentColor" /></svg>}
+                </button>
+              ))}
+            </div>
+          </header>
+
+          <nav id="tools"><div className="bar">
+            {HERRAMIENTAS.map((h) => (
+              <button key={h.id} className={toolActiva === h.id ? 'on' : ''} onClick={() => herramienta(h.id)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{h.d}</svg>{h.t}
+              </button>
+            ))}
+          </div></nav>
+
+          {contenidoPanel && <section id="sheet">{contenidoPanel}</section>}
+        </>
+      )}
+
+      {modo === 'inicio' && (
+        <div id="start">
+          <div className="st">
+            <h1>Trans<b>poly</b></h1>
+            <p>Diseña la red de trenes de tu ciudad. Si tus líneas son rentables, podrás seguir construyendo.</p>
+            <div className="cities">
+              {CIUDADES.map((c) => (
+                <button key={c.id} className={c.id === ciudadId ? 'on' : ''} disabled={c.id !== 'madrid'} onClick={() => setCiudadId(c.id)}>
+                  <b>{c.nombre}</b><small>{c.id === 'madrid' ? 'Comunidad de Madrid' : 'Próximamente'}</small>
+                </button>
+              ))}
+            </div>
+            <div className="src"><i className={datos?.real ? 'real' : ''} /><span>{!datos ? 'Cargando datos de movilidad…' : datos.real
+              ? `Demanda real: ${datos.fuente}`
+              : `${datos.fuente}. ${ciudad.mitma ? 'Esta ciudad podrá usar los datos reales del MITMA.' : ''}`}</span></div>
+            <div className="src"><i className={ferro.estado === 'ok' ? 'real' : ''} /><span>{ferro.estado === 'cargando'
+              ? 'Descargando la red ferroviaria real (OpenStreetMap)…'
+              : ferro.estado === 'ok'
+                ? `Red ferroviaria real: ${Math.round(ferro.g.km).toLocaleString('es-ES')} km de vía y ${ferro.g.estaciones.length} estaciones (OpenStreetMap).`
+                : 'No se ha podido descargar la red ferroviaria real; podrás construir vía nueva igualmente.'}</span></div>
+            <div className="acts" style={{ marginTop: 0 }}>
+              {guardada && <button className="btn" onClick={() => empezar(guardada)}>Continuar</button>}
+              <button className="btn pri" disabled={!datos} onClick={() => empezar(null)}>Nueva partida</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div id="toast">{avisos.map((a) => <div key={a.id}>{a.txt}</div>)}</div>
+      {error && <div id="err">No se ha podido cargar el mapa: {error}</div>}
+    </>
+  );
+}

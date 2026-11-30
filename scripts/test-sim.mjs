@@ -1,0 +1,173 @@
+// Pruebas de la lógica del juego (sin navegador): node scripts/test-sim.mjs
+import assert from 'node:assert/strict';
+import { distKm, solapeCirculos } from '../src/sim/geo.js';
+import { redVacia, presupuestoBorrador, construirLinea, infoLinea, costesRed, cambiarTrenes } from '../src/sim/red.js';
+import { prepararCiudad, asignar, tiempoCoche, cuotaTransporte } from '../src/sim/demanda.js';
+import { posicionesTrenes } from '../src/sim/trenes.js';
+import { ciudadMadridAprox } from '../src/data/madridAprox.js';
+import { ciudadSintetica } from '../src/data/sintetico.js';
+
+// Geometría
+const dSolCibeles = distKm([-3.7038, 40.4168], [-3.6921, 40.4193]);
+assert.ok(Math.abs(dSolCibeles - 1.03) < 0.05, `Sol–Cibeles ${dSolCibeles}`);
+assert.ok(Math.abs(solapeCirculos(1, 1, 0) - Math.PI) < 1e-9);
+assert.equal(solapeCirculos(1, 1, 3), 0);
+assert.ok(Math.abs(solapeCirculos(2, 1, 0.5) - Math.PI) < 1e-9);
+
+// Reparto modal: más rápido el tren → más cuota
+assert.ok(cuotaTransporte(20, 40) > cuotaTransporte(40, 40));
+console.log('coche 10 km punta/valle:', tiempoCoche(10, true).toFixed(1), tiempoCoche(10, false).toFixed(1), 'min');
+
+const t0 = Date.now();
+const madrid = prepararCiudad(ciudadMadridAprox());
+console.log(`Madrid aprox: ${madrid.zonas.length} zonas, ${madrid.pares.length} pares, ${(madrid.viajesDia / 1e6).toFixed(2)} M viajes/día entre zonas (${Date.now() - t0} ms)`);
+
+const z = Object.fromEntries(madrid.zonas.map((x) => [x.nombre, x]));
+const nombres = ['Móstoles', 'Alcorcón', 'Latina', 'Centro', 'Salamanca', 'Ciudad Lineal', 'San Blas-Canillejas', 'Coslada', 'Torrejón de Ardoz', 'Alcalá de Henares'];
+const borrador = { tipoVia: 'superficie', puntos: nombres.map((n) => ({ pos: z[n].c, nombre: n })) };
+let red = redVacia();
+const pres = presupuestoBorrador(red, borrador);
+console.log(`Línea de prueba: ${pres.km.toFixed(1)} km, coste ${(pres.total / 1e6).toFixed(0)} M€`);
+({ red } = construirLinea(red, borrador));
+assert.equal(red.estaciones.length, 10);
+assert.equal(red.vias.length, 9);
+const info = infoLinea(red, red.lineas[0]);
+console.log(`ida ${info.minIda.toFixed(0)} min, ciclo ${info.ciclo.toFixed(0)} min, intervalo ${info.intervalo.toFixed(0)} min`);
+
+for (const trenes of [2, 6, 12, 20]) {
+  const r = cambiarTrenes(red, red.lineas[0].id, trenes - red.lineas[0].trenes);
+  const t1 = Date.now();
+  const a = asignar(madrid, r);
+  const c = costesRed(r);
+  const l = a.lineas[r.lineas[0].id];
+  console.log(
+    `${String(trenes).padStart(2)} trenes: ${Math.round(a.viajerosDia).toLocaleString('es-ES')} viajeros/día,`,
+    `perdidos ${Math.round(a.perdidosDia).toLocaleString('es-ES')}, ingresos ${(a.ingresosDia / 1e3).toFixed(0)} k€,`,
+    `costes ${(c.totalDia / 1e3).toFixed(0)} k€, ocupación punta ${(l.ocupacionMax * 100).toFixed(0)} % (${Date.now() - t1} ms)`,
+  );
+}
+
+// Segunda línea que comparte estación (transbordo)
+const est = new Map(red.estaciones.map((e) => [e.nombre, e.id]));
+const b2 = {
+  tipoVia: 'tunel',
+  puntos: [
+    { pos: z['Getafe'].c, nombre: 'Getafe' },
+    { pos: z['Usera'].c, nombre: 'Usera' },
+    { id: est.get('Centro') },
+    { pos: z['Chamberí'].c, nombre: 'Chamberí' },
+    { pos: z['Chamartín'].c, nombre: 'Chamartín' },
+    { pos: z['Alcobendas'].c, nombre: 'Alcobendas' },
+  ],
+};
+red = cambiarTrenes(red, red.lineas[0].id, 10);
+({ red } = construirLinea(red, b2));
+const a2 = asignar(madrid, cambiarTrenes(red, red.lineas[1].id, 8));
+console.log(`Con 2 líneas: ${Math.round(a2.viajerosDia).toLocaleString('es-ES')} viajeros/día, ingresos ${(a2.ingresosDia / 1e3).toFixed(0)} k€`);
+assert.ok(a2.viajerosDia > 0);
+
+// Trenes en el mapa
+const pos = posicionesTrenes(red, red.lineas.map((l) => infoLinea(red, l)), 8 * 60 + 13);
+assert.equal(pos.length, red.lineas.reduce((s, l) => s + l.trenes, 0));
+assert.equal(posicionesTrenes(red, red.lineas.map((l) => infoLinea(red, l)), 3 * 60).length, 0);
+
+// Ciudad genérica
+const gen = prepararCiudad(ciudadSintetica({ centro: [2.35, 48.85] }));
+console.log(`Ciudad genérica: ${gen.zonas.length} zonas, ${gen.pares.length} pares`);
+console.log('OK');
+
+// ---- Red ferroviaria real (datos sintéticos con el formato de Overpass) ----
+const { convertirOverpass } = await import('../src/data/ferrocarril.js');
+const { construirGrafoFerro, calcularTramo, nodoCercano } = await import('../src/sim/ferro.js');
+// Vía en zigzag suave de Móstoles a Centro (nodos cada ~250 m) y un ramal.
+const elementos = [];
+const geom = [], nodes = [];
+const A = [-3.864, 40.323], B = [-3.707, 40.4155];
+for (let i = 0; i <= 80; i++) {
+  const t = i / 80;
+  geom.push({ lon: A[0] + (B[0] - A[0]) * t + Math.sin(t * 6) * 0.004, lat: A[1] + (B[1] - A[1]) * t });
+  nodes.push(1000 + i);
+}
+elementos.push({ type: 'way', id: 1, nodes: nodes.slice(0, 41), geometry: geom.slice(0, 41) });
+elementos.push({ type: 'way', id: 2, nodes: nodes.slice(40), geometry: geom.slice(40) });
+elementos.push({ type: 'node', id: 77, lat: geom[0].lat, lon: geom[0].lon, tags: { name: 'Móstoles-El Soto' } });
+elementos.push({ type: 'node', id: 78, lat: 40.4, lon: -3.7, tags: {} }); // sin nombre: se descarta
+const osm = convertirOverpass({ elements: elementos });
+assert.equal(osm.ways.length, 2);
+assert.equal(osm.estaciones.length, 1);
+const g = construirGrafoFerro(osm);
+assert.equal(g.nodos.size, 81);
+console.log(`Ferro sintético: ${g.km.toFixed(1)} km`);
+const pA = osm.estaciones[0].pos;
+const pB = [geom[80].lon + 0.001, geom[80].lat];
+assert.ok(nodoCercano(g, pB, 0.35));
+const t1 = calcularTramo(g, pA, pB);
+assert.equal(t1.existente, true);
+assert.ok(t1.geom.length > 50 && t1.km > distKm(pA, pB));
+const t2 = calcularTramo(g, pA, [-3.6, 40.5]); // fuera de la vía → recta
+assert.equal(t2.existente, false);
+assert.equal(t2.geom.length, 2);
+const t3 = calcularTramo(null, pA, pB); // sin datos → recta
+assert.equal(t3.existente, false);
+
+// Línea por vía existente: más barata y con canon
+let rf = redVacia();
+const bf = { tipoVia: 'superficie', puntos: [{ pos: pA, nombre: 'Móstoles-El Soto', real: 77 }, { pos: pB, nombre: 'Centro' }], tramos: [t1] };
+const pf = presupuestoBorrador(rf, bf);
+const bRecta = { tipoVia: 'superficie', puntos: bf.puntos, tramos: [t2.existente ? t2 : { geom: [pA, pB], km: distKm(pA, pB), existente: false }] };
+const pRecta = presupuestoBorrador(rf, bRecta);
+console.log(`Por vía existente: ${(pf.total / 1e6).toFixed(1)} M€ (${pf.kmExistentes.toFixed(1)} km) frente a ${(pRecta.total / 1e6).toFixed(1)} M€ en recta`);
+assert.ok(pf.total < pRecta.total);
+assert.equal(pf.reales, 1);
+({ red: rf } = construirLinea(rf, bf));
+assert.equal(rf.vias[0].tipo, 'existente');
+assert.equal(rf.estaciones[0].real, 77);
+const inf = infoLinea(rf, rf.lineas[0]);
+assert.ok(Math.abs(inf.kmTotal - t1.km) < 1e-9 && inf.kmExistente === inf.kmTotal);
+assert.equal(inf.geoms[0].length, t1.geom.length);
+const cf = costesRed(rf);
+assert.ok(cf.canon > 0);
+const posT = posicionesTrenes(rf, [inf], 8 * 60 + 5);
+assert.equal(posT.length, 2);
+// El tren debe ir sobre la vía (cerca de algún nodo), no en la recta
+for (const t of posT) assert.ok(nodoCercano(g, t.pos, 0.3), 'tren fuera de la vía');
+const af = asignar(madrid, rf);
+console.log(`Línea por vía real: ${Math.round(af.viajerosDia).toLocaleString('es-ES')} viajeros/día, canon ${(cf.canon / 1e3).toFixed(1)} k€/día`);
+console.log('OK ferro');
+
+// ---- Edificios y túnel ----
+const { franja, contarRespuesta } = await import('../src/data/edificios.js');
+const { estadoTramos, tipoTramo } = await import('../src/sim/red.js');
+const fr = franja([-3.70, 40.41], [-3.69, 40.41]);
+assert.equal(fr.length, 4);
+assert.ok(Math.abs(distKm([fr[0][1], fr[0][0]], [fr[3][1], fr[3][0]]) - 0.016) < 0.001, 'ancho de franja 16 m');
+assert.equal(contarRespuesta({ elements: [{ type: 'count', tags: { ways: '12', relations: '1', total: '13' } }] }), 13);
+const pa = [-3.70, 40.41], pb = [-3.68, 40.41];
+const tChoque = { geom: [pa, pb], km: distKm(pa, pb), existente: false, edificios: 5 };
+const bt = { tipoVia: 'superficie', puntos: [{ pos: pa, nombre: 'A' }, { pos: pb, nombre: 'B' }], tramos: [tChoque] };
+assert.deepEqual(estadoTramos(redVacia(), bt).choques, [0]);
+const sup = presupuestoBorrador(redVacia(), bt).total;
+bt.tramos = [{ ...tChoque, tunel: true }];
+assert.deepEqual(estadoTramos(redVacia(), bt).choques, []);
+const tun = presupuestoBorrador(redVacia(), bt).total;
+assert.ok(Math.abs(tun - sup - tChoque.km * 50e6) < 1, 'el túnel cuesta 50 M€/km más que superficie');
+assert.equal(construirLinea(redVacia(), bt).red.vias[0].tipo, 'tunel');
+assert.equal(tipoTramo({ existente: true, tunel: true }, bt), 'existente');
+bt.tramos = [{ ...tChoque, comprobando: true }];
+assert.deepEqual(estadoTramos(redVacia(), bt).comprobando, [0]);
+console.log('OK edificios');
+
+// ---- Estaciones sobre edificios ----
+{
+  const pa = [-3.70, 40.41], pb = [-3.68, 40.41];
+  const b = { tipoVia: 'superficie', puntos: [{ pos: pa, nombre: 'A', edificios: 3 }, { pos: pb, nombre: 'B', edificios: 0 }], tramos: [{ geom: [pa, pb], km: distKm(pa, pb), existente: false, edificios: 0 }] };
+  assert.deepEqual(estadoTramos(redVacia(), b).puntosChoque, [0]);
+  const p0 = presupuestoBorrador(redVacia(), b).total;
+  b.puntos[0] = { ...b.puntos[0], subterranea: true };
+  assert.deepEqual(estadoTramos(redVacia(), b).puntosChoque, []);
+  assert.equal(presupuestoBorrador(redVacia(), b).total - p0, 27e6);
+  assert.equal(construirLinea(redVacia(), b).red.estaciones[0].subterranea, true);
+  b.puntos[1] = { ...b.puntos[1], comprobando: true };
+  assert.deepEqual(estadoTramos(redVacia(), b).puntosComprobando, [1]);
+  console.log('OK estaciones subterráneas');
+}

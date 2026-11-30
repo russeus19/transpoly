@@ -1,0 +1,213 @@
+// Red ferroviaria del jugador: estaciones, vías y líneas. Funciones puras (no mutan).
+import { distKm, longitudKm } from './geo.js';
+import { ECONOMIA, OPERACION } from '../config/economia.js';
+
+export const COLORES_LINEA = [
+  '#4fb0e5', '#e2001a', '#f2b800', '#0a7c3e', '#a05a2c',
+  '#00a29a', '#7b3f98', '#f39200', '#e5007e', '#8dc63f',
+];
+
+export function redVacia() {
+  return { estaciones: [], vias: [], lineas: [], sig: 1 };
+}
+
+export const viaKey = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+
+export function costeVia(km, tipo) {
+  return km * ECONOMIA.via[tipo].eurKm;
+}
+
+export function mapaEstaciones(red) {
+  const m = new Map();
+  for (const e of red.estaciones) m.set(e.id, e);
+  return m;
+}
+
+export function mapaVias(red) {
+  const m = new Map();
+  for (const v of red.vias) m.set(viaKey(v.a, v.b), v);
+  return m;
+}
+
+// Geometría de una vía en el sentido a → b.
+export function geomVia(via, a, estMap) {
+  const g = via.geom || [estMap.get(via.a).pos, estMap.get(via.b).pos];
+  return via.a === a ? g : [...g].reverse();
+}
+
+function posPunto(p, estMap) {
+  return p.id != null ? estMap.get(p.id).pos : p.pos;
+}
+
+// Tramo i del borrador (entre los puntos i e i+1). Si el borrador no trae
+// tramos calculados (por la red real), se toma la recta.
+function tramoBorrador(borrador, i, estMap) {
+  const t = borrador.tramos && borrador.tramos[i];
+  if (t) return t;
+  const a = posPunto(borrador.puntos[i], estMap), b = posPunto(borrador.puntos[i + 1], estMap);
+  return { geom: [a, b], km: distKm(a, b), existente: false };
+}
+
+// Tipo de vía con que se construye un tramo: existente, túnel forzado o el elegido.
+export function tipoTramo(t, borrador) {
+  if (t.existente) return 'existente';
+  if (t.tunel) return 'tunel';
+  return borrador.tipoVia;
+}
+
+// Tramos que impiden construir: atraviesan edificios sin ir en túnel, o aún se comprueban.
+export function estadoTramos(red, borrador) {
+  const vias = mapaVias(red);
+  const choques = [], comprobando = [], sinComprobar = [];
+  const puntosChoque = [], puntosComprobando = [], puntosSinComprobar = [];
+  borrador.puntos.forEach((p, i) => {
+    if (p.id != null || p.real) return;
+    if (p.comprobando) puntosComprobando.push(i);
+    else if (p.errorEdificios) puntosSinComprobar.push(i);
+    else if (p.edificios > 0 && !p.subterranea) puntosChoque.push(i);
+  });
+  (borrador.tramos || []).forEach((t, i) => {
+    if (!t) return;
+    const a = borrador.puntos[i], b = borrador.puntos[i + 1];
+    if (!a || !b) return;
+    if (a.id != null && b.id != null && vias.get(viaKey(a.id, b.id))) return; // ya construida
+    if (t.existente) return;
+    if (t.comprobando) comprobando.push(i);
+    else if (t.errorEdificios) sinComprobar.push(i);
+    else if (t.edificios > 0 && tipoTramo(t, borrador) !== 'tunel') choques.push(i);
+  });
+  return { choques, comprobando, sinComprobar, puntosChoque, puntosComprobando, puntosSinComprobar };
+}
+
+// Presupuesto de un borrador de línea: estaciones, vías y trenes.
+export function presupuestoBorrador(red, borrador) {
+  const estMap = mapaEstaciones(red);
+  const vias = mapaVias(red);
+  const puntos = borrador.puntos;
+  let km = 0, kmNuevos = 0, kmExistentes = 0, costeVias = 0;
+  for (let i = 0; i + 1 < puntos.length; i++) {
+    const a = puntos[i], b = puntos[i + 1];
+    const yaConstruida = a.id != null && b.id != null && vias.get(viaKey(a.id, b.id));
+    if (yaConstruida) { km += yaConstruida.km; continue; }
+    const t = tramoBorrador(borrador, i, estMap);
+    km += t.km;
+    const tipo = tipoTramo(t, borrador);
+    if (tipo === 'existente') kmExistentes += t.km;
+    else kmNuevos += t.km;
+    costeVias += costeVia(t.km, tipo);
+  }
+  const nuevas = puntos.filter((p) => p.id == null && !p.real).length;
+  const reales = puntos.filter((p) => p.id == null && p.real).length;
+  const subterraneas = puntos.filter((p) => p.id == null && !p.real && p.subterranea).length;
+  const costeEst = (nuevas - subterraneas) * ECONOMIA.estacion + subterraneas * ECONOMIA.estacionSubterranea +
+    reales * ECONOMIA.estacionExistente;
+  const costeTrenes = OPERACION.trenesIniciales * ECONOMIA.tren;
+  return {
+    km, kmNuevos, kmExistentes, nuevas, reales, subterraneas,
+    costeEst, costeVias, costeTrenes,
+    total: costeEst + costeVias + costeTrenes,
+  };
+}
+
+// Construye la línea del borrador. Devuelve { red, linea }.
+export function construirLinea(red, borrador) {
+  let sig = red.sig;
+  const estaciones = [...red.estaciones];
+  const vias = [...red.vias];
+  const viasExist = new Set(vias.map((v) => viaKey(v.a, v.b)));
+  const estMap0 = mapaEstaciones(red);
+  const ids = borrador.puntos.map((p) => {
+    if (p.id != null) return p.id;
+    const id = sig++;
+    const e = { id, nombre: p.nombre, pos: p.pos };
+    if (p.real) e.real = p.real;
+    if (p.subterranea) e.subterranea = true;
+    estaciones.push(e);
+    return id;
+  });
+  for (let i = 0; i + 1 < ids.length; i++) {
+    const k = viaKey(ids[i], ids[i + 1]);
+    if (viasExist.has(k)) continue;
+    viasExist.add(k);
+    const t = tramoBorrador(borrador, i, estMap0);
+    vias.push({
+      id: sig++, a: ids[i], b: ids[i + 1],
+      tipo: tipoTramo(t, borrador),
+      km: t.km, geom: t.geom,
+    });
+  }
+  const n = red.lineas.length;
+  const linea = {
+    id: sig++,
+    nombre: `C-${n + 1}`,
+    color: COLORES_LINEA[n % COLORES_LINEA.length],
+    estaciones: ids,
+    trenes: OPERACION.trenesIniciales,
+  };
+  return { red: { estaciones, vias, lineas: [...red.lineas, linea], sig }, linea };
+}
+
+export function cambiarTrenes(red, lineaId, delta) {
+  return {
+    ...red,
+    lineas: red.lineas.map((l) =>
+      l.id === lineaId ? { ...l, trenes: Math.max(0, l.trenes + delta) } : l),
+  };
+}
+
+// Tiempo de un tramo entre dos paradas (min), sin la parada.
+export function minutosTramo(km) {
+  return (km / OPERACION.velMaxKmh) * 60 + OPERACION.penalAcelMin;
+}
+
+// Datos operativos de una línea.
+export function infoLinea(red, linea) {
+  const estMap = mapaEstaciones(red);
+  const vias = mapaVias(red);
+  const tramos = [];
+  const geoms = [];
+  let kmTotal = 0, kmExistente = 0, minIda = 0;
+  for (let i = 1; i < linea.estaciones.length; i++) {
+    const a = linea.estaciones[i - 1], b = linea.estaciones[i];
+    const via = vias.get(viaKey(a, b));
+    const geom = via ? geomVia(via, a, estMap) : [estMap.get(a).pos, estMap.get(b).pos];
+    const km = via ? via.km : longitudKm(geom);
+    const min = minutosTramo(km);
+    tramos.push({ km, min });
+    geoms.push(geom);
+    kmTotal += km;
+    if (via && via.tipo === 'existente') kmExistente += km;
+    minIda += min + OPERACION.paradaMin;
+  }
+  const ciclo = 2 * minIda + 2 * OPERACION.retornoMin;
+  const intervalo = linea.trenes > 0 ? ciclo / linea.trenes : Infinity;
+  return {
+    tramos, geoms, kmTotal, kmExistente, minIda, ciclo, intervalo,
+    trenesHora: linea.trenes > 0 ? 60 / intervalo : 0,
+    coords: linea.estaciones.map((id) => estMap.get(id).pos),
+  };
+}
+
+// Coste diario de explotación de toda la red.
+export function costesRed(red) {
+  const horas = OPERACION.horaFin - OPERACION.horaInicio;
+  let trenKmDia = 0, canon = 0;
+  const porLinea = {};
+  for (const l of red.lineas) {
+    const info = infoLinea(red, l);
+    const vueltasHora = l.trenes > 0 ? l.trenes * (60 / info.ciclo) : 0; // cada tren recorre 2·L por ciclo
+    const tkm = vueltasHora * 2 * info.kmTotal * horas;
+    const c = vueltasHora * 2 * info.kmExistente * horas * ECONOMIA.canonTrenKm;
+    trenKmDia += tkm;
+    canon += c;
+    porLinea[l.id] = tkm * ECONOMIA.costeTrenKm + c;
+  }
+  const kmVia = red.vias.reduce((s, v) => s + v.km, 0);
+  const operacion = trenKmDia * ECONOMIA.costeTrenKm;
+  const mantenimiento = kmVia * ECONOMIA.mantenimientoViaKmDia;
+  const estaciones = red.estaciones.length * ECONOMIA.costeEstacionDia;
+  return {
+    porLinea, trenKmDia, operacion, canon, mantenimiento, estaciones,
+    totalDia: operacion + canon + mantenimiento + estaciones,
+  };
+}
