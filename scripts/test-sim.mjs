@@ -90,11 +90,13 @@ for (let i = 0; i <= 80; i++) {
 }
 elementos.push({ type: 'way', id: 1, nodes: nodes.slice(0, 41), geometry: geom.slice(0, 41) });
 elementos.push({ type: 'way', id: 2, nodes: nodes.slice(40), geometry: geom.slice(40) });
-elementos.push({ type: 'node', id: 77, lat: geom[0].lat, lon: geom[0].lon, tags: { name: 'Móstoles-El Soto' } });
+elementos.push({ type: 'node', id: 77, lat: geom[0].lat, lon: geom[0].lon, tags: { name: 'Móstoles-El Soto', railway: 'station' } });
+elementos.push({ type: 'way', id: 79, center: { lat: 40.4065, lon: -3.6895 }, tags: { name: 'Atocha', railway: 'station' } });
 elementos.push({ type: 'node', id: 78, lat: 40.4, lon: -3.7, tags: {} }); // sin nombre: se descarta
 const osm = convertirOverpass({ elements: elementos });
-assert.equal(osm.ways.length, 2);
-assert.equal(osm.estaciones.length, 1);
+assert.equal(osm.ways.length, 2); // el área de Atocha no es vía
+assert.equal(osm.estaciones.length, 2);
+assert.equal(osm.estaciones[1].id, 'w79');
 const g = construirGrafoFerro(osm);
 assert.equal(g.nodos.size, 81);
 console.log(`Ferro sintético: ${g.km.toFixed(1)} km`);

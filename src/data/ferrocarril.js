@@ -1,19 +1,15 @@
 // Descarga de la red ferroviaria real de la Comunidad de Madrid desde OpenStreetMap
 // (Overpass API) y caché en el navegador (IndexedDB) durante 30 días.
+import { consultarOverpass } from './overpass.js';
 
 const BBOX = '39.85,-4.65,41.20,-3.00'; // sur, oeste, norte, este
+// Vías con geometría; estaciones (nodos o áreas) con su centro.
 const CONSULTA = `[out:json][timeout:120];
-(
-  way["railway"~"^(rail|narrow_gauge)$"]["service"!~"."](${BBOX});
-  node["railway"~"^(station|halt)$"]["station"!~"^(subway|light_rail|monorail)$"]["subway"!="yes"](${BBOX});
-);
-out geom;`;
-const SERVIDORES = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-const CLAVE = 'ferro-madrid-v1';
+way["railway"~"^(rail|narrow_gauge)$"]["service"!~"."](${BBOX});
+out geom;
+nwr["railway"~"^(station|halt)$"]["station"!~"^(subway|light_rail|monorail)$"]["subway"!="yes"](${BBOX});
+out center;`;
+const CLAVE = 'ferro-madrid-v2';
 const CADUCIDAD = 30 * 86400000;
 
 function idb() {
@@ -51,8 +47,11 @@ export function convertirOverpass(json) {
       // Sin ids de nodo, se enlaza por coordenadas (los extremos compartidos coinciden).
       const nodes = el.nodes && el.nodes.length === coords.length ? el.nodes : coords.map((c) => `${c[0]},${c[1]}`);
       ways.push({ nodes, coords });
-    } else if (el.type === 'node' && el.tags && el.tags.name) {
-      estaciones.push({ id: el.id, nombre: el.tags.name, pos: [+el.lon.toFixed(6), +el.lat.toFixed(6)] });
+    } else if (el.tags && el.tags.railway && el.tags.name) {
+      const c = el.type === 'node' ? el : el.center;
+      if (!c) continue;
+      if (estaciones.some((e) => e.nombre === el.tags.name && Math.abs(e.pos[0] - c.lon) < 0.003 && Math.abs(e.pos[1] - c.lat) < 0.003)) continue;
+      estaciones.push({ id: `${el.type[0]}${el.id}`, nombre: el.tags.name, pos: [+c.lon.toFixed(6), +c.lat.toFixed(6)] });
     }
   }
   return { ways, estaciones };
@@ -61,23 +60,13 @@ export function convertirOverpass(json) {
 export async function cargarFerrocarril() {
   const c = await leerCache();
   if (c && Date.now() - c.t < CADUCIDAD && c.datos?.ways?.length) return c.datos;
-  let ultimoError = null;
-  for (const url of SERVIDORES) {
-    try {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'data=' + encodeURIComponent(CONSULTA),
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const datos = convertirOverpass(await r.json());
-      if (!datos.ways.length) throw new Error('sin vías');
-      guardarCache({ t: Date.now(), datos });
-      return datos;
-    } catch (e) {
-      ultimoError = e;
-    }
+  try {
+    const datos = convertirOverpass(await consultarOverpass(CONSULTA, { timeoutMs: 100000 }));
+    if (!datos.ways.length) throw new Error('sin vías');
+    guardarCache({ t: Date.now(), datos });
+    return datos;
+  } catch (e) {
+    if (c?.datos?.ways?.length) return c.datos; // caducada, pero mejor que nada
+    throw e;
   }
-  if (c?.datos?.ways?.length) return c.datos; // caducada, pero mejor que nada
-  throw ultimoError || new Error('Overpass no disponible');
 }

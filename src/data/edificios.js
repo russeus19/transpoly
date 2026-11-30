@@ -1,11 +1,8 @@
 // ¿Cuántos edificios atraviesa un tramo de vía nueva? Consulta a OpenStreetMap
 // (Overpass) sobre una franja estrecha a lo largo del tramo.
 
-const SERVIDORES = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
+import { consultarOverpass } from './overpass.js';
+
 export const MEDIO_ANCHO_M = 8; // plataforma de vía doble ≈ 16 m
 const cache = new Map();
 
@@ -42,22 +39,7 @@ export function contarEdificiosPunto(p) {
 
 async function contar(clave, filtro) {
   if (cache.has(clave)) return cache.get(clave);
-  const consulta = `[out:json][timeout:25];${filtro}out count;`;
-  let error = null;
-  for (const url of SERVIDORES) {
-    try {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'data=' + encodeURIComponent(consulta),
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const n = contarRespuesta(await r.json());
-      cache.set(clave, n);
-      return n;
-    } catch (e) {
-      error = e;
-    }
-  }
-  throw error || new Error('Overpass no disponible');
+  const n = contarRespuesta(await consultarOverpass(`[out:json][timeout:25];${filtro}out count;`, { timeoutMs: 30000 }));
+  cache.set(clave, n);
+  return n;
 }

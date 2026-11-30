@@ -135,7 +135,11 @@ export default function Mapa({ centro, modo, zoomJuego, capas, demanda, trenes, 
       raf = requestAnimationFrame(rotar);
     };
     raf = requestAnimationFrame(rotar);
-    return () => { cancelAnimationFrame(raf); map.remove(); };
+    // El mapa se crea antes de que el contenedor tenga su tamaño final: reajustar siempre.
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(contenedor.current);
+    map.once('load', () => map.resize());
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); map.remove(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cambio de ciudad en la pantalla inicial / entrada en partida.
